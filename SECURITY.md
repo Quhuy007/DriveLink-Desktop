@@ -98,6 +98,15 @@ Trước khi tải về, hoặc trước khi mở thư mục chứa một tệp 
 - Chỉ máy đã ghép nối mới gửi/nhận được. Kênh truyền dùng ECDH tạm thời + AES-256-GCM, mỗi tệp được kiểm SHA-256 trước khi lưu vào `Hộp thư đến\LAN`. Bỏ ghép nối trong cửa sổ Thiết bị LAN.
 - Giao thức 2 (từ 1.3.1): cả lô tệp đi qua một kết nối; mã SHA-256 của mỗi tệp được gửi sau dữ liệu, trong cùng kênh mã hóa. Tệp chỉ được đổi từ `.lan-partial` sang tên thật khi mã khớp. Phiên bản giao thức nằm trong lời chào đã ký, nên kẻ chen giữa không ép hai máy xuống bản cũ mà không bị phát hiện. Nhật ký bảo mật ghi một dòng mỗi lô (số tệp, đuôi tệp), không ghi tên tệp.
 
+## 10b. Chia sẻ với điện thoại (tùy chọn, mặc định tắt)
+
+- Khi bật, app mở cổng TCP 47212 trên mọi card mạng và phục vụ một trang web đơn giản. Đường dẫn chứa mã bí mật ngẫu nhiên 256 bit (so sánh thời gian cố định), đổi mỗi lần bật. Không có mã đúng thì chỉ nhận 404.
+- Tự tắt khi bấm tắt, khi thoát app hoặc sau 30 phút không có yêu cầu nào. Link cũ hết hiệu lực ngay khi tắt.
+- Điện thoại chỉ làm được hai việc: tải các tệp người dùng đã chọn chia sẻ (theo mã tệp, không theo đường dẫn) và gửi tệp lên. Tệp gửi lên chỉ lấy phần tên (bỏ thư mục, ký tự lạ), lưu vào `Hộp thư đến\Điện thoại` qua tệp tạm, không ghi đè; cần khai báo kích thước (không nhận chunked), kiểm tra dung lượng trống, bỏ nếu ngắt giữa chừng.
+- Trang không tải tài nguyên ngoài; có Content-Security-Policy, `Referrer-Policy: no-referrer` (để link không lọt sang trang khác), `Cache-Control: no-store`, chặn nhúng khung.
+- Dùng HTTP (không có chứng chỉ) để điện thoại mở được ngay: trên Wi-Fi, dữ liệu được mã hóa bởi Wi-Fi (WPA2/WPA3), nhưng người khác dùng chung mạng và biết mật khẩu Wi-Fi có thể nghe lén. Chỉ bật trên mạng tin cậy (nhà, văn phòng), không bật trên Wi-Fi công cộng; không gửi link cho người khác.
+- Nhật ký bảo mật ghi bật/tắt và đuôi tệp nhận được kèm IP điện thoại; không ghi mã bí mật hay tên tệp.
+
 ## 11. Tự tải tệp mới
 
 - Tệp chạy được (.exe, .ps1, .lnk…) và tệp vượt giới hạn dung lượng **không** tự tải, chỉ báo. Tệp mã hóa đầu cuối chỉ tự tải khi máy đã có khóa của không gian.

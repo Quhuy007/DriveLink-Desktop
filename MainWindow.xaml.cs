@@ -37,6 +37,10 @@ public partial class MainWindow : Window
     private readonly InboxWatcher inbox;
     private readonly E2eKeys e2eKeys;
     private Services.Lan.LanService? lan;
+    private Services.Lan.PhoneShare? phone;
+    private PhoneShareWindow? phoneWindow;
+    private readonly List<string> phoneIncoming = [];
+    private DispatcherTimer? phoneNotify;
     private Services.Lan.LanTrustStore? lanTrust;
     private readonly DispatcherTimer watchTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly DispatcherTimer notifyTimer = new() { Interval = TimeSpan.FromSeconds(1.2) };
@@ -248,7 +252,7 @@ public partial class MainWindow : Window
         store.Save(state);
         resumePoll = poll.IsEnabled; resumeSpeed = speedTimer.IsEnabled; resumeUpdates = updateTimer.IsEnabled;
         installingUpdate = true; exitRequested = true;
-        _ = lan?.StopAsync();
+        _ = lan?.StopAsync(); _ = phone?.StopAsync();
         poll.Stop(); watchTimer.Stop(); speedTimer.Stop(); updateTimer.Stop(); IsEnabled = false;
         return true;
     }
@@ -262,7 +266,7 @@ public partial class MainWindow : Window
     {
         if (state.Settings.RunInBackground && !exitRequested && !busy) { e.Cancel = true; HideToTray(); return; }
         if ((busy || HasTransfers) && MessageBox.Show(this, "Một thao tác đang thực hiện. Đóng ứng dụng sẽ hủy thao tác đó. Tiếp tục đóng?", "Đóng DriveLink", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; exitRequested = false; return; }
-        poll.Stop(); speedTimer.Stop(); updateTimer.Stop(); lifetime.Cancel(); operation?.Cancel(); transfers.Shutdown();
+        poll.Stop(); speedTimer.Stop(); updateTimer.Stop(); lifetime.Cancel(); operation?.Cancel(); transfers.Shutdown(); _ = phone?.StopAsync();
     }
     private void ReloadAccounts()
     {
@@ -564,6 +568,50 @@ public partial class MainWindow : Window
     {
         try { EnsureLan().Start(); return null; }
         catch (System.Net.Sockets.SocketException ex) { _ = lan?.StopAsync(); return "Không mở được cổng LAN (có thể app khác đang dùng cổng 47210/47211): " + ex.Message; }
+    }
+    private Services.Lan.PhoneShare EnsurePhone()
+    {
+        if (phone is not null) return phone;
+        phone = new Services.Lan.PhoneShare { ReceiveFolder = () => state.Settings.ResolveInboxFolder() };
+        phone.FileReceived += (path, from) => Dispatcher.BeginInvoke(() =>
+        {
+            transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Download, Name = Path.GetFileName(path), Space = "Điện thoại → máy này", Result = TransferState.Done, Bytes = File.Exists(path) ? new FileInfo(path).Length : 0, LocalPath = path, Note = "Nhận từ điện thoại " + from });
+            // Điện thoại thường gửi nhiều tệp liền nhau: gom lại, báo một lần.
+            phoneIncoming.Add(path);
+            phoneNotify ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            phoneNotify.Stop();
+            phoneNotify.Tick -= FlushPhoneIncoming; phoneNotify.Tick += FlushPhoneIncoming;
+            phoneNotify.Start();
+        });
+        phone.FileSent += (file, from) => Dispatcher.BeginInvoke(() => transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = file.Name, Space = "Máy này → điện thoại", Result = TransferState.Done, Bytes = file.Size, LocalPath = file.Path, Note = "Điện thoại " + from + " đã tải về" }));
+        phone.Stopped += reason => Dispatcher.BeginInvoke(() =>
+        {
+            if (reason.Length > 0 && !exitRequested && IsVisible) ShowIsland(IslandKind.Done, "Đã tắt chia sẻ với điện thoại", "Tự tắt vì " + reason, 460, 5);
+        });
+        return phone;
+    }
+    private void FlushPhoneIncoming(object? sender, EventArgs e)
+    {
+        phoneNotify?.Stop();
+        if (phoneIncoming.Count == 0) return;
+        var paths = phoneIncoming.ToList(); phoneIncoming.Clear();
+        var title = paths.Count == 1 ? "Nhận tệp từ điện thoại" : $"Nhận {paths.Count} tệp từ điện thoại";
+        var text = (paths.Count == 1 ? Path.GetFileName(paths[0]) : $"{Path.GetFileName(paths[^1])}…") + (paths.Any(RiskyFiles.IsExecutable) ? " · có tệp chạy được, chỉ mở nếu bạn tin người gửi" : "");
+        if (IsVisible && IsActive) ShowIsland(paths.Any(RiskyFiles.IsExecutable) ? IslandKind.Warn : IslandKind.Done, title, text, 480, 5);
+        else tray.Notify(title, text + "\nĐã lưu vào Hộp thư đến\\Điện thoại", () => Dispatcher.Invoke(ShowFromTray));
+    }
+    private string? StartPhone()
+    {
+        try { EnsurePhone().Start(); return null; }
+        catch (System.Net.Sockets.SocketException ex) { _ = phone?.StopAsync(); return $"Không mở được cổng {Services.Lan.PhoneShare.DefaultPort} (có thể app khác đang dùng): " + ex.Message; }
+    }
+    private void Phone_Click(object sender, RoutedEventArgs e)
+    {
+        if (preview || demo) return;
+        if (phoneWindow is { IsLoaded: true }) { phoneWindow.Activate(); return; }
+        phoneWindow = new PhoneShareWindow(EnsurePhone(), StartPhone, () => state.Settings.ResolveInboxFolder()) { Owner = this };
+        phoneWindow.Closed += (_, _) => phoneWindow = null;
+        phoneWindow.Show();
     }
     private LanWindow? lanWindow;
     private void Lan_Click(object sender, RoutedEventArgs e)

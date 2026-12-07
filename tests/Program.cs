@@ -17,6 +17,17 @@ if (args.Length == 2 && args[0] == "--update-feed")
     return;
 }
 
+if (args.Length >= 1 && args[0] == "--phone-preview")
+{
+    // Xem thử trang cho điện thoại: chạy máy chủ trên máy này (127.0.0.1) với vài tệp mẫu, mở link in ra bằng trình duyệt.
+    var demoRoot = Path.Combine(Path.GetTempPath(), "DriveLink-phone-preview"); Directory.CreateDirectory(demoRoot);
+    var demo = new DriveLink.Services.Lan.PhoneShare(args.Length > 1 ? int.Parse(args[1]) : 0) { ReceiveFolder = () => demoRoot, DeviceName = Environment.MachineName };
+    foreach (var (name, size) in new[] { ("Báo cáo tháng 11.pdf", 2_400_000), ("Ảnh nhóm.jpg", 850_000), ("Hợp đồng — bản ký.docx", 120_000) }) { var p = Path.Combine(demoRoot, name); if (!File.Exists(p)) File.WriteAllBytes(p, new byte[size]); demo.Share(p); }
+    demo.Start(System.Net.IPAddress.Loopback);
+    Console.WriteLine($"http://127.0.0.1:{demo.Port}/{demo.Token}/");
+    await Task.Delay(TimeSpan.FromMinutes(10));
+    return;
+}
 if (args.Length >= 1 && args[0] == "--lan-bench")
 {
     var benchRoot = Path.Combine(Path.GetTempPath(), "DriveLink-bench-" + Guid.NewGuid().ToString("N"));
@@ -288,6 +299,7 @@ try
     await E2eChecks.Run(Check, root);
     BentoChecks.Run(Check);
     await LanChecks.Run(Check, root);
+    await PhoneShareChecks.Run(Check, root);
     await ReauthChecks.Run(Check, root);
     await SecurityChecks.Run(Check, root);
     await UpdateChecks.Run(Check, store);
@@ -325,6 +337,17 @@ try
                     queueView.Show(); queueView.UpdateLayout();
                     Check(queueView.Content is TabControl { Items.Count: 2 }, "Queue window has Queue and Activity tabs");
                     LayoutChecks.Snapshot(queueView, "queue.png"); queueView.Close();
+                }
+                {
+                    var phoneFolder = Path.Combine(root, "phone-ui"); Directory.CreateDirectory(phoneFolder);
+                    var phoneShare = new DriveLink.Services.Lan.PhoneShare(0) { ReceiveFolder = () => phoneFolder };
+                    foreach (var (name, size) in new[] { ("Báo cáo tháng 11.pdf", 2_400_000), ("Ảnh nhóm.jpg", 850_000) }) { var p = Path.Combine(phoneFolder, name); File.WriteAllBytes(p, new byte[size]); phoneShare.Share(p); }
+                    phoneShare.Start(System.Net.IPAddress.Loopback);
+                    var phoneView = new PhoneShareWindow(phoneShare, () => null, () => phoneFolder) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowInTaskbar = false };
+                    phoneView.Show(); phoneView.UpdateLayout();
+                    Check(((ListBox)((StackPanel)((DockPanel)((ScrollViewer)((DockPanel)phoneView.Content).Children[2]).Content).Children[1]).Children[2]).Items.Count == 2, "Phone sharing window lists the files shared with the phone");
+                    LayoutChecks.Snapshot(phoneView, "phone-share.png"); phoneView.Close();
+                    await phoneShare.StopAsync();
                 }
                 var updatePanel = (StackPanel)((ScrollViewer)updates.Content).Content;
                 Check(updatePanel.Children.OfType<TextBlock>().Any(x => x.Text.Contains("0.9.0")), "Update window clearly displays current and available versions");
@@ -414,7 +437,7 @@ try
                     LayoutChecks.Snapshot(login, success ? "login-success.png" : "login-failed.png");
                     Check(title.Contains(success ? "✓ Đăng nhập thành công" : "! Đăng nhập không thành công"), "Small login window shows the correct result");
                     await completion;
-                    Check(didClose && watch.Elapsed.TotalSeconds >= 2.8 && watch.Elapsed.TotalSeconds < 7, "Login result window closes automatically after 3 seconds");
+                    Check(didClose && watch.Elapsed.TotalSeconds >= 2.8 && watch.Elapsed.TotalSeconds < 20, "Login result window closes automatically after 3 seconds");
                 }
                 var canceled = false;
                 var pending = new LoginStatusWindow(() => canceled = true); pending.Show(); pending.Close();

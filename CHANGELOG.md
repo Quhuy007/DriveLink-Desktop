@@ -1,3 +1,17 @@
+# v1.5.0
+
+DriveLink 1.5.0 — Quang Huy · Chia sẻ với điện thoại qua mạng LAN
+
+- Chia sẻ với điện thoại (nút điện thoại ở thanh bên): máy tính mở một trang web trong mạng LAN kèm mã QR. Điện thoại cùng Wi-Fi quét mã, mở bằng trình duyệt (không cần cài app) để gửi tệp lên máy tính hoặc tải các tệp máy tính chọn chia sẻ.
+  - Link chứa mã bí mật ngẫu nhiên 256 bit, đổi mỗi lần bật; sai mã chỉ nhận "không tìm thấy". Tự tắt khi người dùng tắt, khi thoát app hoặc sau 30 phút không dùng.
+  - Tệp từ điện thoại lưu vào Hộp thư đến\Điện thoại (tệp tạm, đủ mới đổi tên, không ghi đè, không thoát ra ngoài thư mục); báo một lần cho cả loạt; cảnh báo tệp chạy được. Kiểm tra dung lượng trống trước khi nhận.
+  - Điện thoại chỉ thấy đúng các tệp được chia sẻ (tên, cỡ), không thấy thư mục trên máy; tải về hỗ trợ tiếp tục (Range).
+  - Trang không tải gì từ Internet, không lưu bộ nhớ đệm, không gửi link sang trang khác (no-referrer, CSP).
+  - HTTP thường để mở ngay trên điện thoại: dữ liệu được bảo vệ bởi mã hóa Wi-Fi, app không mã hóa thêm.
+- Thêm thư viện QRCoder 1.8.1 (MIT) để vẽ mã QR.
+- Sửa lỗi build chập chờn CS0017 (WPF tự sinh thêm hàm Main cho App.xaml).
+- Thêm 20 kiểm thử (tổng 395). Chạy thử trang cho điện thoại trên máy: `dotnet run --project tests/DriveLink.Checks.csproj -c Release -- --phone-preview`.
+
 # v1.4.0
 
 DriveLink 1.4.0 — Quang Huy · Tự sắp xếp bố cục bento

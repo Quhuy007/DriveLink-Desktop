@@ -1,12 +1,10 @@
-DriveLink 1.4.0 — Quang Huy
+DriveLink 1.5.0 — Quang Huy
 
-- Tự sắp xếp màn hình chính theo ý mình: bấm nút Sắp xếp bố cục (biểu tượng lưới ở thanh bên trái), rồi
-  - kéo một ô thả lên ô khác để đổi chỗ;
-  - đổi cỡ ô thường (1 hàng) hoặc cao (2 hàng);
-  - ẩn ô không dùng, hiện lại từ thanh Sắp xếp ở dưới;
-  - chuyển danh sách tệp sang trái hoặc phải.
-  Bấm Xong (hoặc Esc) để lưu, Hủy để bỏ, Mặc định để về bố cục ban đầu. Các ô luôn xếp kín, không chừa khoảng trống.
-- Cửa sổ hẹp: mọi ô đang hiện xếp thành một cột cuộn được, theo đúng thứ tự đã chọn (trước đây Gửi chéo và Dung lượng bị ẩn).
-- Bố cục lưu riêng trên từng máy.
+- Chia sẻ với điện thoại (nút điện thoại ở thanh bên trái): máy tính hiện mã QR, điện thoại cùng mạng Wi-Fi quét mã để mở một trang web (không cần cài app), rồi
+  - gửi ảnh, video, tài liệu lên máy tính: tự lưu vào Downloads\DriveLink - Hộp thư đến\Điện thoại, có thông báo;
+  - tải các tệp bạn chọn chia sẻ trên máy tính (bấm Thêm tệp hoặc kéo thả vào cửa sổ).
+- An toàn: link có mã bí mật ngẫu nhiên, đổi mỗi lần bật; tự tắt khi bạn tắt, khi thoát DriveLink hoặc sau 30 phút không dùng. Điện thoại chỉ thấy đúng các tệp được chia sẻ; tệp gửi lên không ghi đè tệp có sẵn.
+- Chỉ nên bật trên mạng tin cậy (nhà, văn phòng): trang dùng kết nối thường để điện thoại mở được ngay, dữ liệu được bảo vệ bởi mã hóa của Wi-Fi.
+- Lần đầu bật, Windows có thể hỏi về tường lửa: cho phép trên Mạng riêng (Private). Nếu Wi-Fi của máy tính đang đặt là Mạng công cộng (Public), hãy đổi sang Mạng riêng trong Cài đặt Windows để điện thoại kết nối được.
 
-Cập nhật từ 1.3.x: mở Kiểm tra cập nhật trong app. Tài khoản, cài đặt và khóa được giữ nguyên; màn hình chính giữ bố cục cũ cho tới khi bạn sắp xếp lại. Không cần chạy thêm SQL Cloud cho bản này.
+Cập nhật từ 1.4.0: mở Kiểm tra cập nhật trong app. Tài khoản, cài đặt và bố cục được giữ nguyên. Không cần chạy thêm SQL Cloud cho bản này.

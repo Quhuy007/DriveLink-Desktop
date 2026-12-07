@@ -12,8 +12,10 @@
     <RootNamespace>DriveLink</RootNamespace>
     <!-- Chỉ giữ tài nguyên tiếng Việt của thư viện, bỏ các ngôn ngữ khác để gói nhỏ hơn. -->
     <SatelliteResourceLanguages>vi</SatelliteResourceLanguages>
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
     <StartupObject>DriveLink.App</StartupObject>
+    <!-- App có Main riêng (App.xaml.cs): không để WPF tự coi App.xaml là ApplicationDefinition và sinh thêm Main (lỗi CS0017 chập chờn khi build). -->
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
     <Authors>Quang Huy</Authors>
     <Product>DriveLink — Quang Huy</Product>
     <ApplicationIcon>Assets\DriveLink.ico</ApplicationIcon>
@@ -21,9 +23,9 @@
   <ItemGroup><Compile Remove="tests\**" /><Page Remove="tests\**" /></ItemGroup>
   <ItemGroup><Using Remove="System.Windows.Forms"/><Using Remove="System.Drawing"/></ItemGroup>
   <ItemGroup>
-    <ApplicationDefinition Remove="App.xaml" />
-    <Page Include="App.xaml" />
     <PackageReference Include="Velopack" Version="1.2.161" />
+    <!-- Mã QR cho đường dẫn "Chia sẻ với điện thoại" (MIT; dùng bộ mã PNG thuần, không cần System.Drawing). -->
+    <PackageReference Include="QRCoder" Version="1.8.1" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="supabase\**\*" CopyToOutputDirectory="PreserveNewest" />
