@@ -17,6 +17,19 @@ if (args.Length == 2 && args[0] == "--update-feed")
     return;
 }
 
+if (args.Length >= 1 && args[0] == "--bt-probe")
+{
+    // Thử Bluetooth thật trên máy này: bật nhận (quảng bá dịch vụ) vài giây và liệt kê điện thoại đã ghép đôi.
+    var probeRoot = Path.Combine(Path.GetTempPath(), "DriveLink-bt-probe");
+    await using var bt = new DriveLink.Services.Lan.BluetoothShare { ReceiveFolder = () => probeRoot };
+    var error = await bt.StartReceivingAsync();
+    Console.WriteLine(error ?? $"Nhận qua Bluetooth: đang bật ({(bt.IsReceiving ? "đang quảng bá" : "?")})");
+    foreach (var phone in await DriveLink.Services.Lan.BluetoothShare.PairedPhonesAsync()) Console.WriteLine("Đã ghép đôi, nhận được tệp: " + phone.Name);
+    await Task.Delay(TimeSpan.FromSeconds(args.Length > 1 ? int.Parse(args[1]) : 3));
+    await bt.StopAsync();
+    Console.WriteLine("Đã tắt.");
+    return;
+}
 if (args.Length >= 1 && args[0] == "--phone-preview")
 {
     // Xem thử trang cho điện thoại: chạy máy chủ trên máy này (127.0.0.1) với vài tệp mẫu, mở link in ra bằng trình duyệt.
@@ -300,6 +313,7 @@ try
     BentoChecks.Run(Check);
     await LanChecks.Run(Check, root);
     await PhoneShareChecks.Run(Check, root);
+    await BluetoothChecks.Run(Check, root);
     await ReauthChecks.Run(Check, root);
     await SecurityChecks.Run(Check, root);
     await UpdateChecks.Run(Check, store);
@@ -340,13 +354,20 @@ try
                 }
                 {
                     var phoneFolder = Path.Combine(root, "phone-ui"); Directory.CreateDirectory(phoneFolder);
-                    var phoneShare = new DriveLink.Services.Lan.PhoneShare(0) { ReceiveFolder = () => phoneFolder };
+                    var phoneNets = new List<DriveLink.Services.Lan.LanEndpoint> { new(System.Net.IPAddress.Parse("10.10.5.7"), 16, DriveLink.Services.Lan.LanNetworkKind.Public, "fu.edu.vn") };
+                    var phoneShare = new DriveLink.Services.Lan.PhoneShare(0) { ReceiveFolder = () => phoneFolder, Networks = () => phoneNets };
                     foreach (var (name, size) in new[] { ("Báo cáo tháng 11.pdf", 2_400_000), ("Ảnh nhóm.jpg", 850_000) }) { var p = Path.Combine(phoneFolder, name); File.WriteAllBytes(p, new byte[size]); phoneShare.Share(p); }
                     phoneShare.Start(System.Net.IPAddress.Loopback);
-                    var phoneView = new PhoneShareWindow(phoneShare, () => null, () => phoneFolder) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowInTaskbar = false };
+                    var phoneView = new PhoneShareWindow(phoneShare, () => null, () => phoneFolder, new DriveLink.Services.Lan.BluetoothShare { ReceiveFolder = () => phoneFolder }) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowInTaskbar = false };
                     phoneView.Show(); phoneView.UpdateLayout();
-                    Check(((ListBox)((StackPanel)((DockPanel)((ScrollViewer)((DockPanel)phoneView.Content).Children[2]).Content).Children[1]).Children[2]).Items.Count == 2, "Phone sharing window lists the files shared with the phone");
-                    LayoutChecks.Snapshot(phoneView, "phone-share.png"); phoneView.Close();
+                    static IEnumerable<object> Walk(object node) => new[] { node }.Concat(node is DependencyObject d ? LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(Walk) : []);
+                    Check(Walk(phoneView).OfType<ListBox>().Any(l => l.Items.Count == 2) && Walk(phoneView).OfType<TabItem>().Count() == 2, "Phone sharing window lists the files shared with the phone and has a Bluetooth tab");
+                    LayoutChecks.Snapshot(phoneView, "phone-share-public.png");
+                    phoneNets.Add(new(System.Net.IPAddress.Parse("192.168.137.1"), 24, DriveLink.Services.Lan.LanNetworkKind.Hotspot, "Điểm phát sóng"));
+                    typeof(PhoneShareWindow).GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly, Type.EmptyTypes)!.Invoke(phoneView, null);
+                    LayoutChecks.Snapshot(phoneView, "phone-share.png");
+                    Walk(phoneView).OfType<TabControl>().First().SelectedIndex = 1; phoneView.UpdateLayout();
+                    LayoutChecks.Snapshot(phoneView, "phone-share-bluetooth.png"); phoneView.Close();
                     await phoneShare.StopAsync();
                 }
                 var updatePanel = (StackPanel)((ScrollViewer)updates.Content).Content;

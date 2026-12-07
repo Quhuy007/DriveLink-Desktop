@@ -25,6 +25,7 @@ public sealed class SharedFile
 /// - Tệp gửi lên được lưu vào Hộp thư đến\Điện thoại (tệp tạm, đủ dung lượng mới đổi tên). Không có thao tác nào khác:
 ///   điện thoại không xem được thư mục nào ngoài danh sách tệp được chia sẻ.
 /// - HTTP thường để trình duyệt điện thoại mở được ngay; đường truyền được bảo vệ bởi mã hóa Wi-Fi, app không mã hóa thêm.
+/// - Chỉ phục vụ trên điểm phát sóng của máy và mạng riêng/công ty; mạng công cộng không có đường dẫn và bị từ chối kết nối.
 /// </summary>
 public sealed class PhoneShare : IAsyncDisposable
 {
@@ -109,24 +110,36 @@ public sealed class PhoneShare : IAsyncDisposable
     public ValueTask DisposeAsync() => new(StopAsync());
 
     /// <summary>Các đường dẫn điện thoại có thể mở, theo từng địa chỉ IPv4 trong mạng LAN của máy (mạng có cổng ra ngoài lên trước).</summary>
-    public IReadOnlyList<string> Links() => Token.Length == 0 ? [] : LanAddresses().Select(ip => $"http://{ip}:{Port}/{Token}/").ToList();
+    /// <summary>Các mạng máy đang nối (lấy lại tối đa mỗi 3 giây). Mặc định nhận diện thật; kiểm thử thay bằng danh sách giả.</summary>
+    public Func<IReadOnlyList<LanEndpoint>> Networks { get; init; } = LanNetworks.Detect;
+    /// <summary>Cho phép yêu cầu từ chính máy này (127.0.0.1) — để xem thử và kiểm thử.</summary>
+    public bool AllowLoopback { get; init; } = true;
+    private IReadOnlyList<LanEndpoint> networks = [];
+    private DateTimeOffset networksAt;
 
-    public static IReadOnlyList<IPAddress> LanAddresses()
+    public IReadOnlyList<LanEndpoint> CurrentNetworks(bool refresh = false)
     {
-        var result = new List<(IPAddress Address, int Rank)>();
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not NetworkInterfaceType.Loopback and not NetworkInterfaceType.Tunnel))
+        if (refresh || DateTimeOffset.UtcNow - networksAt > TimeSpan.FromSeconds(3))
         {
-            var props = nic.GetIPProperties();
-            var gateway = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
-            foreach (var unicast in props.UnicastAddresses.Where(u => u.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(u.Address)))
-            {
-                var bytes = unicast.Address.GetAddressBytes();
-                if (bytes[0] == 169 && bytes[1] == 254) continue; // Tự cấp, không dùng được.
-                var isPrivate = bytes[0] == 10 || bytes[0] == 192 && bytes[1] == 168 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31;
-                result.Add((unicast.Address, (gateway ? 0 : 2) + (isPrivate ? 0 : 1)));
-            }
+            try { networks = Networks(); } catch (Exception ex) when (ex is NetworkInformationException or InvalidOperationException or System.Runtime.InteropServices.COMException) { networks = []; }
+            networksAt = DateTimeOffset.UtcNow;
         }
-        return result.OrderBy(r => r.Rank).Select(r => r.Address).Distinct().ToList();
+        return networks;
+    }
+
+    /// <summary>
+    /// Đường dẫn cho điện thoại, chỉ trên điểm phát sóng của máy và mạng riêng/công ty (điểm phát sóng lên trước).
+    /// Mạng công cộng (quán cà phê, trường học…) không bao giờ có đường dẫn, và máy chủ cũng từ chối kết nối đến từ mạng đó.
+    /// </summary>
+    public IReadOnlyList<(LanEndpoint Network, string Url)> ShareLinks() =>
+        Token.Length == 0 ? [] : CurrentNetworks(refresh: true).Where(n => n.Allowed).Select(n => (n, $"http://{n.Address}:{Port}/{Token}/")).ToList();
+    public IReadOnlyList<string> Links() => ShareLinks().Select(l => l.Url).ToList();
+
+    /// <summary>Kết nối từ địa chỉ này có được nhận không: chỉ từ mạng được phép (và từ chính máy này nếu cho phép).</summary>
+    public bool AcceptsFrom(IPAddress remote)
+    {
+        if (remote.IsIPv4MappedToIPv6) remote = remote.MapToIPv4();
+        return AllowLoopback && IPAddress.IsLoopback(remote) || LanNetworks.IsAllowed(remote, CurrentNetworks());
     }
 
     private async Task IdleLoopAsync(CancellationToken ct)
@@ -150,6 +163,8 @@ public sealed class PhoneShare : IAsyncDisposable
             TcpClient client;
             try { client = await server.AcceptTcpClientAsync(ct); }
             catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException) { return; }
+            // Kết nối từ mạng công cộng (hoặc mạng lạ) bị đóng ngay, không trả lời gì — kể cả khi tường lửa đang cho qua.
+            if (client.Client.RemoteEndPoint is not IPEndPoint from || !AcceptsFrom(from.Address)) { client.Dispose(); continue; }
             if (Interlocked.Increment(ref connections) > MaxConnections) { Interlocked.Decrement(ref connections); client.Dispose(); continue; }
             _ = Task.Run(async () =>
             {

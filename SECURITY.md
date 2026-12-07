@@ -106,6 +106,14 @@ Trước khi tải về, hoặc trước khi mở thư mục chứa một tệp 
 - Trang không tải tài nguyên ngoài; có Content-Security-Policy, `Referrer-Policy: no-referrer` (để link không lọt sang trang khác), `Cache-Control: no-store`, chặn nhúng khung.
 - Dùng HTTP (không có chứng chỉ) để điện thoại mở được ngay: trên Wi-Fi, dữ liệu được mã hóa bởi Wi-Fi (WPA2/WPA3), nhưng người khác dùng chung mạng và biết mật khẩu Wi-Fi có thể nghe lén. Chỉ bật trên mạng tin cậy (nhà, văn phòng), không bật trên Wi-Fi công cộng; không gửi link cho người khác.
 - Nhật ký bảo mật ghi bật/tắt và đuôi tệp nhận được kèm IP điện thoại; không ghi mã bí mật hay tên tệp.
+- Chỉ phục vụ trên điểm phát sóng di động của chính máy này và trên mạng Windows xếp là Riêng hoặc Miền (đọc qua Network List Manager). Mạng Công cộng không có link và kết nối đến từ mạng đó bị đóng ngay, không trả lời. Không xác định được loại mạng thì coi là Công cộng.
+- Nút "Cho phép qua tường lửa" chạy PowerShell bằng quyền quản trị (người dùng xác nhận UAC): bỏ quy tắc Chặn của chính tệp DriveLink đang chạy (Windows để quy tắc Chặn thắng Cho phép), rồi thêm quy tắc Cho phép chỉ cho TCP 47212 từ dải địa chỉ của điểm phát sóng. Mạng công cộng khác vẫn bị chặn theo mặc định của Windows.
+
+## 10c. Bluetooth dự phòng (tùy chọn, mặc định tắt)
+
+- Khi bật "Nhận tệp qua Bluetooth", app quảng bá dịch vụ OBEX Object Push. Kết nối từ thiết bị **chưa ghép đôi** trong Cài đặt Windows bị đóng ngay (ghi vào nhật ký bảo mật). Tự tắt sau 30 phút không dùng hoặc khi thoát app.
+- Tệp nhận chỉ lấy phần tên (bỏ thư mục, ký tự lạ), ghi vào `Hộp thư đến\Bluetooth` qua tệp tạm, không ghi đè; từ chối khi không đủ dung lượng; xóa tệp dở nếu bị hủy hoặc mất kết nối. Không hỗ trợ lệnh nào khác ngoài gửi tệp (không duyệt thư mục, không lấy tệp từ máy).
+- Gửi tới điện thoại chỉ tới thiết bị đã ghép đôi; điện thoại tự hỏi người dùng có nhận không. Đường truyền dùng mã hóa Bluetooth của cặp thiết bị đã ghép đôi.
 
 ## 11. Tự tải tệp mới
 

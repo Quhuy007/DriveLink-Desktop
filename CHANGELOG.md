@@ -1,3 +1,23 @@
+# v1.5.2
+
+DriveLink 1.5.2 — Quang Huy · Bluetooth dự phòng cho điện thoại Android (gồm cả các thay đổi của 1.5.1)
+
+- Bluetooth dự phòng trong "Chia sẻ với điện thoại" (thẻ Bluetooth), khi không có Wi-Fi hay điểm phát sóng. Chỉ điện thoại Android (iPhone không gửi/nhận tệp qua Bluetooth với Windows), chậm khoảng 0,1–0,3 MB/s.
+  - Nhận: bật "Nhận tệp qua Bluetooth", trên điện thoại chọn tệp → Chia sẻ → Bluetooth → chọn máy tính. Chỉ nhận từ thiết bị đã ghép đôi trong Cài đặt Windows; tệp vào Hộp thư đến\Bluetooth (tệp tạm, không ghi đè, kiểm tra dung lượng trống); tự tắt sau 30 phút không dùng.
+  - Gửi: chọn điện thoại đã ghép đôi rồi Gửi tệp; điện thoại hỏi có nhận không. Hỏi lại trước khi gửi lô lớn hơn 50 MB (kèm thời gian ước tính); có nút Hủy.
+  - Dùng chuẩn OBEX Object Push có sẵn trên Android, không cần cài app trên điện thoại.
+- Thêm 6 kiểm thử (tổng 408). Thử Bluetooth thật trên máy: `dotnet run --project tests/DriveLink.Checks.csproj -c Release -- --bt-probe`.
+
+# v1.5.1 (không phát hành riêng, có trong 1.5.2)
+
+DriveLink 1.5.1 — Quang Huy · Chia sẻ với điện thoại tự nhận diện mạng, dùng điểm phát sóng trên mạng công cộng
+
+- Chia sẻ với điện thoại tự nhận diện mạng đang nối (tên Wi-Fi và loại mạng riêng / công ty / công cộng, đọc từ Windows) và điểm phát sóng di động của máy:
+  - Trên mạng công cộng (quán cà phê, trường học…): không tạo link qua Wi-Fi đó và từ chối mọi kết nối đến từ mạng đó, kể cả khi có đúng link; cửa sổ hướng dẫn bật điểm phát sóng của máy tính (nút mở cài đặt).
+  - Khi điểm phát sóng đang bật: link và mã QR dùng địa chỉ điểm phát sóng trước; nút "Cho phép qua tường lửa" (hỏi quyền quản trị) chỉ mở cổng chia sẻ cho thiết bị trong điểm phát sóng.
+  - Không hiện các địa chỉ ảo (Hyper-V, WSL, VPN); không đọc được loại mạng thì coi như mạng công cộng.
+- Thêm 7 kiểm thử (tổng 402).
+
 # v1.5.0
 
 DriveLink 1.5.0 — Quang Huy · Chia sẻ với điện thoại qua mạng LAN

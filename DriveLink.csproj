@@ -12,7 +12,7 @@
     <RootNamespace>DriveLink</RootNamespace>
     <!-- Chỉ giữ tài nguyên tiếng Việt của thư viện, bỏ các ngôn ngữ khác để gói nhỏ hơn. -->
     <SatelliteResourceLanguages>vi</SatelliteResourceLanguages>
-    <Version>1.5.0</Version>
+    <Version>1.5.2</Version>
     <StartupObject>DriveLink.App</StartupObject>
     <!-- App có Main riêng (App.xaml.cs): không để WPF tự coi App.xaml là ApplicationDefinition và sinh thêm Main (lỗi CS0017 chập chờn khi build). -->
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>

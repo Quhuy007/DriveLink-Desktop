@@ -2,7 +2,7 @@
 
 Repository công khai: [Quhuy007/DriveLink-Desktop](https://github.com/Quhuy007/DriveLink-Desktop). Tải Setup Windows x64 từ Releases không cần đăng nhập GitHub. Cài một lần để bật cập nhật trong app; Setup tự cài .NET Desktop Runtime 10 nếu máy chưa có. Xem [GITHUB-RELEASES.md](GITHUB-RELEASES.md) về tải trên máy mới và phát hành bản đã ký, và [SECURITY.md](SECURITY.md) về các lớp bảo mật.
 
-Ứng dụng của **Quang Huy**. Bản hiện tại: **1.5.0**. Các bản chạy được giữ riêng trong `versions`, dùng chung kết nối tài khoản đã lưu trên máy.
+Ứng dụng của **Quang Huy**. Bản hiện tại: **1.5.2**. Các bản chạy được giữ riêng trong `versions`, dùng chung kết nối tài khoản đã lưu trên máy.
 
 **Cài đặt → Tài khoản Google → Cloud lấy OAuth**: kết nối mặc định có sẵn. Nhập mật khẩu OAuth rồi tải/mở khóa và Lưu cài đặt, không đăng nhập reader. Ctrl+Shift+A mở hộp mật khẩu admin, xác thực đúng mới mở quản trị/lịch sử. Thiếu/sai mật khẩu có khung đỏ và thông báo nổi bật. Xem [CLOUD-OAUTH.md](CLOUD-OAUTH.md) để nâng cấp Cloud hiện có. Chưa chạy nâng cấp SQL hoặc kiểm tra đăng nhập trên project thật trong quá trình phát triển; kiểm tra app sử dụng phản hồi mô phỏng. Google token chỉ lưu trên từng máy.
 
@@ -26,7 +26,9 @@ Repository công khai: [Quhuy007/DriveLink-Desktop](https://github.com/Quhuy007/
 - `versions/v1.3.1/DriveLink.exe`: đăng nhập lại một chạm khi phiên Google hết hạn; truyền thẳng LAN nhanh hơn (một kết nối cho cả lô, dây chuyền, băm trong lúc gửi), vẫn tương thích máy 1.3.0.
 - `versions/v1.4.0/DriveLink.exe`: tự sắp xếp bố cục bento của màn hình chính (kéo thả đổi chỗ, đổi cỡ, ẩn/hiện ô, danh sách tệp bên trái/phải).
 - `versions/v1.5.0/DriveLink.exe`: chia sẻ với điện thoại qua mạng LAN (mã QR, điện thoại gửi tệp lên máy tính và tải tệp được chia sẻ, không cần cài app).
-- Tạo phiên bản tiếp theo: chạy `scripts/Build-Release.ps1 -Version 1.5.1`. Script từ chối ghi đè phiên bản đã tồn tại. Các bản framework-dependent cần .NET Desktop Runtime 10 và toàn bộ tệp trong thư mục bản đó.
+- `versions/v1.5.1/DriveLink.exe`: chia sẻ với điện thoại tự nhận diện mạng; trên mạng công cộng chỉ chia sẻ qua điểm phát sóng của máy, có nút mở tường lửa cho điểm phát sóng.
+- `versions/v1.5.2/DriveLink.exe`: Bluetooth dự phòng cho điện thoại Android trong "Chia sẻ với điện thoại" (gồm cả nhận diện mạng của 1.5.1).
+- Tạo phiên bản tiếp theo: chạy `scripts/Build-Release.ps1 -Version 1.5.3`. Script từ chối ghi đè phiên bản đã tồn tại. Các bản framework-dependent cần .NET Desktop Runtime 10 và toàn bộ tệp trong thư mục bản đó.
 
 ## Tính năng 1.3.0
 
@@ -35,7 +37,7 @@ Repository công khai: [Quhuy007/DriveLink-Desktop](https://github.com/Quhuy007/
 - **Gửi chéo thư mục và nhiều tệp**, chọn nơi nhận (`Services/CrossBatch.cs`, `CrossDestinationWindow.cs`). **Gửi nguyên cây thư mục** chọn trong Cài đặt → Nén thư mục.
 - **Mã hóa đầu cuối** theo không gian: chuột phải không gian → Mã hóa đầu cuối (`Services/E2eCrypto.cs`, `E2eWindow.cs`).
 - **Sắp xếp bố cục bento:** nút lưới ở thanh bên (`MainWindow.Arrange.cs`, `Ui/BentoLayout.cs`): kéo thả đổi chỗ, đổi cỡ, ẩn/hiện ô, đổi bên danh sách tệp; lưu trong Cài đặt.
-- **Chia sẻ với điện thoại:** nút điện thoại ở thanh bên (`Services/Lan/PhoneShare.cs`, `PhoneSharePage.cs`, `PhoneShareWindow.cs`): trang web LAN có mã QR để điện thoại gửi tệp lên và tải tệp được chia sẻ, không cần cài app.
+- **Chia sẻ với điện thoại:** nút điện thoại ở thanh bên (`Services/Lan/PhoneShare.cs`, `PhoneSharePage.cs`, `PhoneShareWindow.cs`): trang web LAN có mã QR để điện thoại gửi tệp lên và tải tệp được chia sẻ, không cần cài app. Tự nhận diện mạng (`Services/Lan/LanNetworks.cs`): mạng công cộng thì chỉ chia sẻ qua điểm phát sóng của máy. Thẻ Bluetooth (dự phòng, Android): `Services/Lan/Obex.cs`, `BluetoothShare.cs`.
 - **Truyền thẳng trong LAN:** nút mạng ở thanh bên (`Services/Lan`, `LanWindow.cs`). Đo tốc độ gửi/nhận trên máy này: `dotnet run --project tests/DriveLink.Checks.csproj -c Release -- --lan-bench 5` (qua loopback, kèm tốc độ từng khâu: đọc/ghi ổ, SHA-256, AES-GCM).
 - **Giao diện sáng/tối** (`Ui/Palette.*.xaml`, `Ui/ThemeChoice.cs`) và **chế độ nhẹ** cho máy ít RAM (`Ui/PerformanceMode.cs`). Đo RAM bằng `DriveLink.exe --ui-preview-main --lite`; xem giao diện sáng bằng `--light`.
 

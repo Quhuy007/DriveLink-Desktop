@@ -10,6 +10,30 @@ using System.Text.Json;
 /// <summary>Chia sẻ với điện thoại: trang web LAN có mã bí mật, tải tệp được chia sẻ, nhận tệp gửi lên, tự tắt.</summary>
 static class PhoneShareChecks
 {
+    /// <summary>Nhận diện mạng: điểm phát sóng, mạng riêng, mạng công cộng, card ảo; quy tắc tường lửa giới hạn.</summary>
+    private static void NetworkChecks(Action<bool, string> check)
+    {
+        var found = LanNetworks.Classify([
+            new("Intel(R) Wi-Fi 6 AX201", IPAddress.Parse("10.10.5.7"), 16, LanNetworkKind.Public, "fu.edu.vn"),
+            new("Microsoft Wi-Fi Direct Virtual Adapter #2", IPAddress.Parse("192.168.137.1"), 24, null, null),
+            new("Hyper-V Virtual Ethernet Adapter", IPAddress.Parse("172.27.144.1"), 20, null, null),
+            new("Realtek PCIe GbE", IPAddress.Parse("192.168.1.226"), 24, LanNetworkKind.Private, "Minh Anh"),
+            new("Realtek PCIe GbE", IPAddress.Parse("169.254.3.4"), 16, LanNetworkKind.Private, "Minh Anh"),
+        ]);
+        check(found.Select(n => (n.Kind, n.Name)).SequenceEqual([(LanNetworkKind.Hotspot, "Điểm phát sóng"), (LanNetworkKind.Private, "Minh Anh"), (LanNetworkKind.Public, "fu.edu.vn")]),
+            "DriveLink recognizes the hotspot, private and public Wi-Fi networks by name and ignores virtual adapters");
+        check(LanNetworks.IsAllowed(IPAddress.Parse("192.168.137.45"), found) && LanNetworks.IsAllowed(IPAddress.Parse("192.168.1.50"), found)
+            && !LanNetworks.IsAllowed(IPAddress.Parse("10.10.200.3"), found) && !LanNetworks.IsAllowed(IPAddress.Parse("172.27.144.9"), found) && found[0].Subnet == "192.168.137.0/24",
+            "Only devices on the hotspot or a private network may connect; public and virtual networks may not");
+        var script = LanFirewall.Script(@"C:\Users\O'Brien\DriveLink.exe", "192.168.137.0/24", 47212);
+        var threw = false; try { LanFirewall.Script("x", "0.0.0.0/0; Remove-Item C:\\", 1); } catch (ArgumentException) { threw = true; }
+        check(script.Contains("O''Brien") && script.Contains("-RemoteAddress 192.168.137.0/24") && script.Contains("-LocalPort 47212") && script.IndexOf("Remove-NetFirewallRule") < script.IndexOf("New-NetFirewallRule") && threw,
+            "The firewall fix only opens the share port to the hotspot range for this DriveLink file");
+        var real = LanNetworks.Detect();
+        Console.WriteLine("Networks here: " + (real.Count == 0 ? "(none)" : string.Join("; ", real.Select(n => n.Label))));
+        check(real.All(n => n.Kind == LanNetworkKind.Hotspot || n.Name.Length > 0), "Network detection works on this computer");
+    }
+
     public static async Task Run(Action<bool, string> check, string root)
     {
         var inbox = Path.Combine(root, "phone-inbox"); var source = Path.Combine(root, "phone-src"); Directory.CreateDirectory(source);
@@ -117,6 +141,32 @@ static class PhoneShareChecks
         idle.Start(IPAddress.Loopback);
         var why = await reason.Task.WaitAsync(TimeSpan.FromSeconds(10));
         check(!idle.IsRunning && why.Contains("không dùng"), "Phone sharing turns itself off after a period without use");
+
+        NetworkChecks(check);
+        var hotspotNet = new LanEndpoint(IPAddress.Parse("192.168.137.1"), 24, LanNetworkKind.Hotspot, "Điểm phát sóng");
+        var publicNet = new LanEndpoint(IPAddress.Parse("10.10.5.7"), 16, LanNetworkKind.Public, "fu.edu.vn");
+        var nets = new List<LanEndpoint> { publicNet };
+        var guarded = new PhoneShare(0) { ReceiveFolder = () => inbox, AllowLoopback = false, Networks = () => nets };
+        guarded.Start(IPAddress.Loopback);
+        try
+        {
+            check(guarded.ShareLinks().Count == 0 && !guarded.AcceptsFrom(IPAddress.Parse("10.10.9.9")) && !guarded.AcceptsFrom(IPAddress.Parse("192.168.137.45")),
+                "On a public Wi-Fi network there is no phone link and devices on that network are refused");
+            using (var raw = new TcpClient())
+            {
+                await raw.ConnectAsync(IPAddress.Loopback, guarded.Port);
+                var stream = raw.GetStream();
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"GET /{guarded.Token}/ HTTP/1.1\r\nHost: x\r\n\r\n"));
+                var answer = new byte[64]; var n = 0;
+                try { n = await stream.ReadAsync(answer).AsTask().WaitAsync(TimeSpan.FromSeconds(5)); } catch (IOException) { }
+                check(n == 0, "A connection from a network that is not allowed is closed without any answer, even with the right link");
+            }
+            nets.Add(hotspotNet);
+            var links = guarded.ShareLinks();
+            check(links.Count == 1 && links[0].Network.Kind == LanNetworkKind.Hotspot && links[0].Url.StartsWith($"http://192.168.137.1:{guarded.Port}/") && guarded.AcceptsFrom(IPAddress.Parse("192.168.137.45")) && !guarded.AcceptsFrom(IPAddress.Parse("10.10.9.9")),
+                "With the computer's hotspot on, the phone link uses the hotspot and only hotspot devices are accepted");
+        }
+        finally { await guarded.StopAsync(); }
 
         var qr = DriveLink.PhoneShareWindow.Qr("http://192.168.1.20:47212/" + new string('a', 43) + "/");
         check(qr is System.Windows.Media.Imaging.BitmapSource { PixelWidth: > 200 }, "The link is shown as a QR code the phone camera can scan");

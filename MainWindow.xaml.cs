@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private readonly E2eKeys e2eKeys;
     private Services.Lan.LanService? lan;
     private Services.Lan.PhoneShare? phone;
+    private Services.Lan.BluetoothShare? bluetooth;
     private PhoneShareWindow? phoneWindow;
     private readonly List<string> phoneIncoming = [];
     private DispatcherTimer? phoneNotify;
@@ -252,7 +253,7 @@ public partial class MainWindow : Window
         store.Save(state);
         resumePoll = poll.IsEnabled; resumeSpeed = speedTimer.IsEnabled; resumeUpdates = updateTimer.IsEnabled;
         installingUpdate = true; exitRequested = true;
-        _ = lan?.StopAsync(); _ = phone?.StopAsync();
+        _ = lan?.StopAsync(); _ = phone?.StopAsync(); _ = bluetooth?.StopAsync();
         poll.Stop(); watchTimer.Stop(); speedTimer.Stop(); updateTimer.Stop(); IsEnabled = false;
         return true;
     }
@@ -266,7 +267,7 @@ public partial class MainWindow : Window
     {
         if (state.Settings.RunInBackground && !exitRequested && !busy) { e.Cancel = true; HideToTray(); return; }
         if ((busy || HasTransfers) && MessageBox.Show(this, "Một thao tác đang thực hiện. Đóng ứng dụng sẽ hủy thao tác đó. Tiếp tục đóng?", "Đóng DriveLink", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; exitRequested = false; return; }
-        poll.Stop(); speedTimer.Stop(); updateTimer.Stop(); lifetime.Cancel(); operation?.Cancel(); transfers.Shutdown(); _ = phone?.StopAsync();
+        poll.Stop(); speedTimer.Stop(); updateTimer.Stop(); lifetime.Cancel(); operation?.Cancel(); transfers.Shutdown(); _ = phone?.StopAsync(); _ = bluetooth?.StopAsync();
     }
     private void ReloadAccounts()
     {
@@ -590,6 +591,25 @@ public partial class MainWindow : Window
         });
         return phone;
     }
+    private Services.Lan.BluetoothShare EnsureBluetooth()
+    {
+        if (bluetooth is not null) return bluetooth;
+        bluetooth = new Services.Lan.BluetoothShare { ReceiveFolder = () => state.Settings.ResolveInboxFolder() };
+        bluetooth.FileReceived += (path, from) => Dispatcher.BeginInvoke(() =>
+        {
+            transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Download, Name = Path.GetFileName(path), Space = "Bluetooth ← " + from, Result = TransferState.Done, Bytes = File.Exists(path) ? new FileInfo(path).Length : 0, LocalPath = path, Note = "Nhận qua Bluetooth" });
+            phoneIncoming.Add(path);
+            phoneNotify ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            phoneNotify.Stop();
+            phoneNotify.Tick -= FlushPhoneIncoming; phoneNotify.Tick += FlushPhoneIncoming;
+            phoneNotify.Start();
+        });
+        bluetooth.Stopped += reason => Dispatcher.BeginInvoke(() =>
+        {
+            if (reason.Length > 0 && !exitRequested && IsVisible) ShowIsland(IslandKind.Done, "Đã tắt nhận qua Bluetooth", "Tự tắt vì " + reason, 460, 5);
+        });
+        return bluetooth;
+    }
     private void FlushPhoneIncoming(object? sender, EventArgs e)
     {
         phoneNotify?.Stop();
@@ -598,7 +618,7 @@ public partial class MainWindow : Window
         var title = paths.Count == 1 ? "Nhận tệp từ điện thoại" : $"Nhận {paths.Count} tệp từ điện thoại";
         var text = (paths.Count == 1 ? Path.GetFileName(paths[0]) : $"{Path.GetFileName(paths[^1])}…") + (paths.Any(RiskyFiles.IsExecutable) ? " · có tệp chạy được, chỉ mở nếu bạn tin người gửi" : "");
         if (IsVisible && IsActive) ShowIsland(paths.Any(RiskyFiles.IsExecutable) ? IslandKind.Warn : IslandKind.Done, title, text, 480, 5);
-        else tray.Notify(title, text + "\nĐã lưu vào Hộp thư đến\\Điện thoại", () => Dispatcher.Invoke(ShowFromTray));
+        else tray.Notify(title, text + "\nĐã lưu vào Hộp thư đến", () => Dispatcher.Invoke(ShowFromTray));
     }
     private string? StartPhone()
     {
@@ -609,7 +629,8 @@ public partial class MainWindow : Window
     {
         if (preview || demo) return;
         if (phoneWindow is { IsLoaded: true }) { phoneWindow.Activate(); return; }
-        phoneWindow = new PhoneShareWindow(EnsurePhone(), StartPhone, () => state.Settings.ResolveInboxFolder()) { Owner = this };
+        phoneWindow = new PhoneShareWindow(EnsurePhone(), StartPhone, () => state.Settings.ResolveInboxFolder(), EnsureBluetooth(), (name, bytes, to) =>
+            Dispatcher.BeginInvoke(() => transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = name, Space = "Bluetooth → " + to, Result = TransferState.Done, Bytes = bytes, Note = "Gửi qua Bluetooth" }))) { Owner = this };
         phoneWindow.Closed += (_, _) => phoneWindow = null;
         phoneWindow.Show();
     }
