@@ -7,6 +7,15 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 
+/// <summary>Điểm phát sóng giả cho kiểm thử: bật/tắt, số thiết bị đã nối.</summary>
+sealed class FakeHotspot : IHotspotControl
+{
+    public bool On; public int Clients; public int Starts, Stops; public string? Fail;
+    public HotspotStatus Status() => new(true, On, "DriveLink-Test", "mat;khau", On ? Clients : 0, On && Clients > 0 ? ["iPhone-cua-Huy"] : [], "");
+    public Task<string?> StartAsync() { if (Fail is not null) return Task.FromResult<string?>(Fail); Starts++; On = true; return Task.FromResult<string?>(null); }
+    public Task StopAsync() { Stops++; On = false; return Task.CompletedTask; }
+}
+
 /// <summary>Chia sẻ với điện thoại: trang web LAN có mã bí mật, tải tệp được chia sẻ, nhận tệp gửi lên, tự tắt.</summary>
 static class PhoneShareChecks
 {
@@ -29,9 +38,44 @@ static class PhoneShareChecks
         var threw = false; try { LanFirewall.Script("x", "0.0.0.0/0; Remove-Item C:\\", 1); } catch (ArgumentException) { threw = true; }
         check(script.Contains("O''Brien") && script.Contains("-RemoteAddress 192.168.137.0/24") && script.Contains("-LocalPort 47212") && script.IndexOf("Remove-NetFirewallRule") < script.IndexOf("New-NetFirewallRule") && threw,
             "The firewall fix only opens the share port to the hotspot range for this DriveLink file");
+        var home = LanFirewall.PrivateScript("Nhà O'Hara", @"C:\Users\A\DriveLink.exe", 47212);
+        var badName = false; try { LanFirewall.PrivateScript("x\n; Remove-Item C:\\", "a", 1); } catch (ArgumentException) { badName = true; }
+        check(home.Contains("$_.Name -eq 'Nhà O''Hara'") && home.Contains("Set-NetConnectionProfile -NetworkCategory Private") && home.Contains("-RemoteAddress LocalSubnet -Profile Private")
+            && home.Contains("-LocalPort 47212") && !home.Contains("-Profile Any") && badName,
+            "'This is my home network' only switches that one network to Private and opens the share port to its local subnet");
         var real = LanNetworks.Detect();
         Console.WriteLine("Networks here: " + (real.Count == 0 ? "(none)" : string.Join("; ", real.Select(n => n.Label))));
         check(real.All(n => n.Kind == LanNetworkKind.Hotspot || n.Name.Length > 0), "Network detection works on this computer");
+    }
+
+    /// <summary>Điểm phát sóng: mã QR nối Wi-Fi, chỉ tự tắt khi DriveLink đã bật, kiểm tra tường lửa không cần quyền quản trị.</summary>
+    private static async Task HotspotChecks(Action<bool, string> check)
+    {
+        check(HotspotSession.WifiQr("Nhà \"A\";B", @"p:a\b,c") == "WIFI:T:WPA;S:Nhà \\\"A\\\"\\;B;P:p\\:a\\\\b\\,c;;" &&HotspotSession.WifiQr("Mo", "") == "WIFI:T:nopass;S:Mo;;",
+            "The Wi-Fi QR code uses the standard phone cameras read, with special characters escaped");
+
+        var userOn = new FakeHotspot { On = true };
+        var mine = new HotspotSession(userOn);
+        var started = await mine.StartAsync();
+        check(started is null && !mine.StartedByDriveLink && !await mine.StopIfOursAsync("test") && userOn.On && userOn.Stops == 0,
+            "A hotspot the user turned on themselves is never turned off by DriveLink");
+        var fake = new FakeHotspot();
+        var ours = new HotspotSession(fake);
+        await ours.StartAsync();
+        var stopped = await ours.StopIfOursAsync("không dùng quá 30 phút");
+        check(fake.Starts == 1 && stopped && !fake.On && !await ours.StopIfOursAsync("lần nữa") && fake.Stops == 1, "DriveLink turns off the hotspot it turned on, once");
+        var failing = new HotspotSession(new FakeHotspot { Fail = "Card Wi-Fi không phát được." });
+        check(await failing.StartAsync() == "Card Wi-Fi không phát được." && !failing.StartedByDriveLink, "If Windows cannot start the hotspot the reason is shown");
+
+        var hotspot = new LanEndpoint(IPAddress.Parse("192.168.137.1"), 24, LanNetworkKind.Hotspot, "Điểm phát sóng");
+        const string exe = @"C:\Users\A\AppData\Local\QuangHuy.DriveLink\current\DriveLink.exe";
+        LanFirewall.Rule Allow(string? program, string ports, string remote, int profiles) => new(true, true, true, program, 6, ports, remote, profiles);
+        LanFirewall.Rule Block(string? program) => new(true, true, false, program, 256, "*", "*", 4);
+        bool Blocked(params LanFirewall.Rule[] rules) => LanFirewall.HotspotBlocked(rules, true, exe, 47212, hotspot);
+        var scoped = Allow(exe.ToLowerInvariant(), "47212", "192.168.137.0/255.255.255.0", 0x7FFFFFFF);
+        check(Blocked() && !Blocked(scoped) && Blocked(scoped, Block(exe)) && Blocked(Allow(exe, "*", "*", 2)) && Blocked(Allow(@"C:\Khac\App.exe", "*", "*", 4))
+            && !Blocked(Allow(exe, "47000-47999", "LocalSubnet", 4)) && Blocked(Allow(exe, "47212", "10.0.0.0/8", 4)) && !LanFirewall.HotspotBlocked([], false, exe, 47212, hotspot),
+            "The firewall check tells exactly when phones on the hotspot are blocked, so the fix button only shows when needed");
     }
 
     public static async Task Run(Action<bool, string> check, string root)
@@ -143,6 +187,7 @@ static class PhoneShareChecks
         check(!idle.IsRunning && why.Contains("không dùng"), "Phone sharing turns itself off after a period without use");
 
         NetworkChecks(check);
+        await HotspotChecks(check);
         var hotspotNet = new LanEndpoint(IPAddress.Parse("192.168.137.1"), 24, LanNetworkKind.Hotspot, "Điểm phát sóng");
         var publicNet = new LanEndpoint(IPAddress.Parse("10.10.5.7"), 16, LanNetworkKind.Public, "fu.edu.vn");
         var nets = new List<LanEndpoint> { publicNet };

@@ -39,6 +39,13 @@ public partial class MainWindow : Window
     private Services.Lan.LanService? lan;
     private Services.Lan.PhoneShare? phone;
     private Services.Lan.BluetoothShare? bluetooth;
+    private readonly Services.Lan.HotspotSession hotspot = new(new Services.Lan.WindowsHotspot());
+    /// <summary>Tắt điểm phát sóng do DriveLink bật (chờ tối đa vài giây khi thoát app).</summary>
+    private void StopOwnHotspot(string reason, bool wait)
+    {
+        var stopping = Task.Run(() => hotspot.StopIfOursAsync(reason));
+        if (wait) try { stopping.Wait(TimeSpan.FromSeconds(4)); } catch (AggregateException) { }
+    }
     private PhoneShareWindow? phoneWindow;
     private readonly List<string> phoneIncoming = [];
     private DispatcherTimer? phoneNotify;
@@ -253,7 +260,7 @@ public partial class MainWindow : Window
         store.Save(state);
         resumePoll = poll.IsEnabled; resumeSpeed = speedTimer.IsEnabled; resumeUpdates = updateTimer.IsEnabled;
         installingUpdate = true; exitRequested = true;
-        _ = lan?.StopAsync(); _ = phone?.StopAsync(); _ = bluetooth?.StopAsync();
+        _ = lan?.StopAsync(); _ = phone?.StopAsync(); _ = bluetooth?.StopAsync(); StopOwnHotspot("cài bản cập nhật", wait: true);
         poll.Stop(); watchTimer.Stop(); speedTimer.Stop(); updateTimer.Stop(); IsEnabled = false;
         return true;
     }
@@ -267,7 +274,7 @@ public partial class MainWindow : Window
     {
         if (state.Settings.RunInBackground && !exitRequested && !busy) { e.Cancel = true; HideToTray(); return; }
         if ((busy || HasTransfers) && MessageBox.Show(this, "Một thao tác đang thực hiện. Đóng ứng dụng sẽ hủy thao tác đó. Tiếp tục đóng?", "Đóng DriveLink", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; exitRequested = false; return; }
-        poll.Stop(); speedTimer.Stop(); updateTimer.Stop(); lifetime.Cancel(); operation?.Cancel(); transfers.Shutdown(); _ = phone?.StopAsync(); _ = bluetooth?.StopAsync();
+        poll.Stop(); speedTimer.Stop(); updateTimer.Stop(); lifetime.Cancel(); operation?.Cancel(); transfers.Shutdown(); _ = phone?.StopAsync(); _ = bluetooth?.StopAsync(); StopOwnHotspot("thoát DriveLink", wait: true);
     }
     private void ReloadAccounts()
     {
@@ -587,6 +594,8 @@ public partial class MainWindow : Window
         phone.FileSent += (file, from) => Dispatcher.BeginInvoke(() => transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = file.Name, Space = "Máy này → điện thoại", Result = TransferState.Done, Bytes = file.Size, LocalPath = file.Path, Note = "Điện thoại " + from + " đã tải về" }));
         phone.Stopped += reason => Dispatcher.BeginInvoke(() =>
         {
+            // Tắt chia sẻ (người dùng tắt, hết 30 phút không dùng, thoát app) thì tắt luôn điểm phát sóng nếu DriveLink đã bật nó.
+            StopOwnHotspot(reason.Length > 0 ? reason : "tắt chia sẻ với điện thoại", wait: false);
             if (reason.Length > 0 && !exitRequested && IsVisible) ShowIsland(IslandKind.Done, "Đã tắt chia sẻ với điện thoại", "Tự tắt vì " + reason, 460, 5);
         });
         return phone;
@@ -630,7 +639,7 @@ public partial class MainWindow : Window
         if (preview || demo) return;
         if (phoneWindow is { IsLoaded: true }) { phoneWindow.Activate(); return; }
         phoneWindow = new PhoneShareWindow(EnsurePhone(), StartPhone, () => state.Settings.ResolveInboxFolder(), EnsureBluetooth(), (name, bytes, to) =>
-            Dispatcher.BeginInvoke(() => transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = name, Space = "Bluetooth → " + to, Result = TransferState.Done, Bytes = bytes, Note = "Gửi qua Bluetooth" }))) { Owner = this };
+            Dispatcher.BeginInvoke(() => transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = name, Space = "Bluetooth → " + to, Result = TransferState.Done, Bytes = bytes, Note = "Gửi qua Bluetooth" })), hotspot) { Owner = this };
         phoneWindow.Closed += (_, _) => phoneWindow = null;
         phoneWindow.Show();
     }

@@ -1,3 +1,16 @@
+# v1.5.3
+
+DriveLink 1.5.3 — Quang Huy · Điểm phát sóng một chạm và nút "mạng nhà tôi" cho chia sẻ với điện thoại
+
+- Nút "“<tên Wi-Fi>” là mạng nhà tôi…" trong "Chia sẻ với điện thoại", hiện khi máy đang nối một mạng Windows xếp là Công cộng (Windows mặc định đặt mọi Wi-Fi mới là Công cộng). Hỏi xác nhận (không dùng cho mạng trường học, quán cà phê…), rồi với một lần hỏi quyền quản trị: đổi đúng mạng đó sang Mạng riêng và mở cổng chia sẻ cho điện thoại trong cùng mạng riêng (LocalSubnet). Sau đó điện thoại chia sẻ qua Wi-Fi nhà, không cần điểm phát sóng.
+- Điểm phát sóng trong "Chia sẻ với điện thoại":
+  - Bật/tắt điểm phát sóng di động của Windows ngay trong DriveLink (nút "Bật điểm phát sóng"; tự bật chia sẻ nếu đang tắt). Báo rõ lý do nếu Windows không bật được (ví dụ máy không nối mạng nào để chia sẻ, card Wi-Fi không hỗ trợ).
+  - Mã QR hai bước: ① mã nối Wi-Fi (tên và mật khẩu điểm phát sóng, chuẩn camera iPhone/Android đọc được), ② mã mở trang chia sẻ. Có hai nút chọn tay.
+  - Tự nhận ra điện thoại đã nối điểm phát sóng (số thiết bị, tên máy) và tự chuyển sang mã ②.
+  - Tự tắt điểm phát sóng khi tắt chia sẻ, hết 30 phút không dùng, khi thoát DriveLink hoặc khi cài bản cập nhật — chỉ khi chính DriveLink đã bật nó; điểm phát sóng bạn tự bật thì giữ nguyên.
+  - Nút "Cho phép qua tường lửa" chỉ hiện khi tường lửa thật sự chặn điện thoại trong điểm phát sóng (DriveLink tự kiểm tra, không cần quyền quản trị).
+- Thêm 8 kiểm thử (tổng 416). Đọc thử trạng thái điểm phát sóng và tường lửa trên máy (không bật/tắt gì): `dotnet run --project tests/DriveLink.Checks.csproj -c Release -- --hotspot-probe`.
+
 # v1.5.2
 
 DriveLink 1.5.2 — Quang Huy · Bluetooth dự phòng cho điện thoại Android (gồm cả các thay đổi của 1.5.1)

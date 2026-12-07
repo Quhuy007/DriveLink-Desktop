@@ -17,6 +17,22 @@ if (args.Length == 2 && args[0] == "--update-feed")
     return;
 }
 
+if (args.Length >= 1 && args[0] == "--hotspot-probe")
+{
+    // Chỉ ĐỌC trạng thái điểm phát sóng và tường lửa trên máy này (không bật/tắt gì).
+    var status = new DriveLink.Services.Lan.WindowsHotspot().Status();
+    Console.WriteLine($"Có dùng được: {status.Available} · đang bật: {status.On} · tên: {(status.Ssid.Length > 0 ? status.Ssid : "-")} · có mật khẩu: {status.Passphrase.Length > 0} · thiết bị đang nối: {status.Clients} {string.Join(", ", status.ClientNames)} {status.Reason}");
+    foreach (var n in DriveLink.Services.Lan.LanNetworks.Detect()) Console.WriteLine($"Mạng (DriveLink): {n.Kind,-8} “{n.Name}” {n.Address}/{n.PrefixLength} → {(n.Allowed ? "được chia sẻ" : "KHÔNG chia sẻ")}");
+    var hotspotNet = DriveLink.Services.Lan.LanNetworks.Detect().FirstOrDefault(n => n.Kind == DriveLink.Services.Lan.LanNetworkKind.Hotspot)
+        ?? new DriveLink.Services.Lan.LanEndpoint(System.Net.IPAddress.Parse("192.168.137.1"), 24, DriveLink.Services.Lan.LanNetworkKind.Hotspot, "Điểm phát sóng");
+        foreach (var program in args.Skip(1).DefaultIfEmpty(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "versions", "v1.5.2", "DriveLink.exe"))))
+        {
+            var watch = Stopwatch.StartNew();
+            var needs = DriveLink.Services.Lan.LanFirewall.HotspotNeedsFix(program, 47212, hotspotNet);
+            Console.WriteLine($"Tường lửa cho {program}: {(needs is null ? "không đọc được" : needs.Value ? "đang CHẶN điện thoại" : "đã cho phép")} ({watch.ElapsedMilliseconds} ms)");
+        }
+    return;
+}
 if (args.Length >= 1 && args[0] == "--bt-probe")
 {
     // Thử Bluetooth thật trên máy này: bật nhận (quảng bá dịch vụ) vài giây và liệt kê điện thoại đã ghép đôi.
@@ -358,13 +374,24 @@ try
                     var phoneShare = new DriveLink.Services.Lan.PhoneShare(0) { ReceiveFolder = () => phoneFolder, Networks = () => phoneNets };
                     foreach (var (name, size) in new[] { ("Báo cáo tháng 11.pdf", 2_400_000), ("Ảnh nhóm.jpg", 850_000) }) { var p = Path.Combine(phoneFolder, name); File.WriteAllBytes(p, new byte[size]); phoneShare.Share(p); }
                     phoneShare.Start(System.Net.IPAddress.Loopback);
-                    var phoneView = new PhoneShareWindow(phoneShare, () => null, () => phoneFolder, new DriveLink.Services.Lan.BluetoothShare { ReceiveFolder = () => phoneFolder }) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowInTaskbar = false };
+                    var fakeHotspot = new FakeHotspot();
+                    var phoneView = new PhoneShareWindow(phoneShare, () => null, () => phoneFolder, new DriveLink.Services.Lan.BluetoothShare { ReceiveFolder = () => phoneFolder }, null, new DriveLink.Services.Lan.HotspotSession(fakeHotspot)) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowInTaskbar = false };
                     phoneView.Show(); phoneView.UpdateLayout();
                     static IEnumerable<object> Walk(object node) => new[] { node }.Concat(node is DependencyObject d ? LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(Walk) : []);
                     Check(Walk(phoneView).OfType<ListBox>().Any(l => l.Items.Count == 2) && Walk(phoneView).OfType<TabItem>().Count() == 2, "Phone sharing window lists the files shared with the phone and has a Bluetooth tab");
+                    Check(Walk(phoneView).OfType<Button>().Any(b => b.Content is "“fu.edu.vn” là mạng nhà tôi…" && b.Visibility == Visibility.Visible),
+                        "On a public network the window offers to mark it as the user's home network");
                     LayoutChecks.Snapshot(phoneView, "phone-share-public.png");
                     phoneNets.Add(new(System.Net.IPAddress.Parse("192.168.137.1"), 24, DriveLink.Services.Lan.LanNetworkKind.Hotspot, "Điểm phát sóng"));
-                    typeof(PhoneShareWindow).GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly, Type.EmptyTypes)!.Invoke(phoneView, null);
+                    fakeHotspot.On = true;
+                    var renderPhone = typeof(PhoneShareWindow).GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly, Type.EmptyTypes)!;
+                    renderPhone.Invoke(phoneView, null);
+                    var steps = Walk(phoneView).OfType<TextBlock>().Select(t => t.Text).ToList();
+                    LayoutChecks.Snapshot(phoneView, "phone-share-hotspot-wifi.png");
+                    fakeHotspot.Clients = 1; renderPhone.Invoke(phoneView, null);
+                    var after = Walk(phoneView).OfType<TextBlock>().Select(t => t.Text).ToList();
+                    Check(steps.Any(t => t.StartsWith("① Quét")) && steps.Any(t => t.Contains("Mật khẩu: mat;khau")) && after.Any(t => t.StartsWith("② Điện thoại đã nối")) && after.Any(t => t.Contains("1 thiết bị đã nối (iPhone-cua-Huy)")),
+                        "With the hotspot on, the window first shows a QR code to join its Wi-Fi, then switches to the page QR code when a phone connects");
                     LayoutChecks.Snapshot(phoneView, "phone-share.png");
                     Walk(phoneView).OfType<TabControl>().First().SelectedIndex = 1; phoneView.UpdateLayout();
                     LayoutChecks.Snapshot(phoneView, "phone-share-bluetooth.png"); phoneView.Close();

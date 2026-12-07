@@ -29,6 +29,8 @@ public sealed class PhoneShareWindow : Window
     private readonly TextBlock noticeText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     private readonly Button hotspotSettings = new() { Content = "Mở cài đặt điểm phát sóng", Padding = new(10, 4, 10, 4), Margin = new(0, 8, 8, 0) };
     private readonly Button firewallFix = new() { Content = "Cho phép qua tường lửa", Padding = new(10, 4, 10, 4), Margin = new(0, 8, 0, 0) };
+    private readonly Button makePrivate = new() { Padding = new(10, 4, 10, 4), Margin = new(0, 8, 8, 0), Visibility = Visibility.Collapsed };
+    private string? publicNetworkName;
     private readonly Border notice = new() { CornerRadius = new(12), Padding = new(12, 10, 12, 10), Margin = new(0, 0, 0, 10), BorderThickness = new(1) };
     private readonly Image qr = new() { Width = 220, Height = 220, Stretch = Stretch.Uniform };
     private readonly Border qrHost = new() { Background = Brushes.White, CornerRadius = new(18), Padding = new(10), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 10) };
@@ -39,7 +41,22 @@ public sealed class PhoneShareWindow : Window
     private readonly ListBox sharedList = new() { MinHeight = 140, Margin = new(0, 6, 0, 6), AllowDrop = true };
     private readonly ListBox receivedList = new() { MinHeight = 110, Margin = new(0, 6, 0, 6) };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted, Margin = new(0, 8, 0, 0) };
-    private readonly System.Windows.Threading.DispatcherTimer tick = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly System.Windows.Threading.DispatcherTimer tick = new() { Interval = TimeSpan.FromSeconds(3) };
+    // Điểm phát sóng: nút bật/tắt, mã QR hai bước (nối Wi-Fi → mở trang), tự chuyển khi điện thoại nối vào.
+    private readonly HotspotSession? hotspot;
+    private readonly Button hotspotToggle = new() { Content = "Bật điểm phát sóng", Padding = new(10, 4, 10, 4), Margin = new(0, 8, 8, 0) };
+    private readonly TextBlock qrStep = new() { FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new(0, 4, 0, 0) };
+    private readonly TextBlock wifiInfo = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted, Margin = new(0, 0, 0, 6) };
+    private readonly Button showWifiQr = new() { Content = "① Mã nối Wi-Fi", Padding = new(10, 3, 10, 3), Margin = new(0, 0, 6, 0), FontSize = 12 };
+    private readonly Button showPageQr = new() { Content = "② Mã mở trang", Padding = new(10, 3, 10, 3), FontSize = 12 };
+    private readonly StackPanel qrSteps = new() { Orientation = Orientation.Horizontal, Margin = new(0, 0, 0, 4), Visibility = Visibility.Collapsed };
+    private enum QrMode { Auto, Wifi, Page }
+    private QrMode qrMode = QrMode.Auto;
+    private int lastClients = -1;
+    private HotspotStatus hotspotStatus = HotspotStatus.Unavailable("");
+    private bool? firewallNeeded;
+    private DateTimeOffset firewallCheckedAt;
+    private bool firewallChecking;
     private DateTimeOffset messageUntil;
     private readonly BluetoothShare? bluetooth;
     private readonly Action<string, long, string>? recordBluetoothSent;
@@ -52,14 +69,19 @@ public sealed class PhoneShareWindow : Window
     private readonly TextBlock btStatus = new() { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted, Margin = new(0, 6, 0, 0), FontSize = 12 };
     private CancellationTokenSource? btSending;
 
-    public PhoneShareWindow(PhoneShare share, Func<string?> start, Func<string> inboxFolder, BluetoothShare? bluetooth = null, Action<string, long, string>? recordBluetoothSent = null)
+    public PhoneShareWindow(PhoneShare share, Func<string?> start, Func<string> inboxFolder, BluetoothShare? bluetooth = null, Action<string, long, string>? recordBluetoothSent = null, HotspotSession? hotspot = null)
     {
-        this.share = share; this.start = start; this.inboxFolder = inboxFolder; this.bluetooth = bluetooth; this.recordBluetoothSent = recordBluetoothSent;
+        this.share = share; this.start = start; this.inboxFolder = inboxFolder; this.bluetooth = bluetooth; this.recordBluetoothSent = recordBluetoothSent; this.hotspot = hotspot;
         Theme.Apply(this);
         Title = "Chia sẻ với điện thoại — DriveLink"; Width = 860; Height = 760; MinWidth = 660; MinHeight = 560; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         RenderOptions.SetBitmapScalingMode(qr, BitmapScalingMode.NearestNeighbor);
         qrHost.Child = new Grid { Children = { qrPlaceholder, qr }, Width = 220, Height = 220 };
-        notice.Child = new StackPanel { Children = { noticeText, new WrapPanel { Children = { hotspotSettings, firewallFix } } } };
+        notice.Child = new StackPanel { Children = { noticeText, new WrapPanel { Children = { makePrivate, hotspotToggle, firewallFix, hotspotSettings } } } };
+        makePrivate.Click += async (_, _) => await MakePrivateAsync();
+        hotspotToggle.Click += async (_, _) => await ToggleHotspotAsync();
+        showWifiQr.Click += (_, _) => { qrMode = QrMode.Wifi; ShowLink(); };
+        showPageQr.Click += (_, _) => { qrMode = QrMode.Page; ShowLink(); };
+        qrSteps.Children.Add(showWifiQr); qrSteps.Children.Add(showPageQr);
 
         toggle.Click += async (_, _) =>
         {
@@ -80,7 +102,10 @@ public sealed class PhoneShareWindow : Window
         left.Children.Add(toggle);
         left.Children.Add(networkLine);
         left.Children.Add(notice);
+        left.Children.Add(qrSteps);
+        left.Children.Add(qrStep);
         left.Children.Add(qrHost);
+        left.Children.Add(wifiInfo);
         left.Children.Add(addresses);
         left.Children.Add(link);
         left.Children.Add(copy);
@@ -280,54 +305,164 @@ public sealed class PhoneShareWindow : Window
         RenderStatus();
     }
 
-    /// <summary>Hiện mạng đang nối và hướng dẫn: mạng công cộng → dùng điểm phát sóng; có điểm phát sóng → nút mở tường lửa.</summary>
+    /// <summary>
+    /// Hiện mạng đang nối và hướng dẫn: mạng công cộng → dùng điểm phát sóng (nút bật ngay trong DriveLink);
+    /// điểm phát sóng đang bật → số thiết bị đã nối, nút tắt (nếu DriveLink bật), nút tường lửa chỉ khi thật sự bị chặn.
+    /// </summary>
     private void RenderNetwork(IReadOnlyList<LanEndpoint> networks)
     {
+        hotspotStatus = hotspot?.Status() ?? HotspotStatus.Unavailable("");
         var outside = networks.Where(n => n.Kind != LanNetworkKind.Hotspot).ToList();
-        var hotspot = networks.FirstOrDefault(n => n.Kind == LanNetworkKind.Hotspot);
+        var hotspotNet = networks.FirstOrDefault(n => n.Kind == LanNetworkKind.Hotspot);
         var publicNet = outside.FirstOrDefault(n => n.Kind == LanNetworkKind.Public);
+        var privateNet = outside.Any(n => n.Allowed);
         networkLine.Text = outside.Count == 0 ? "Mạng đang nối: không có" : "Mạng đang nối: " + string.Join(", ", outside.Select(n => $"“{n.Name}” ({n.KindLabel})"));
         networkLine.Foreground = publicNet is not null ? Theme.Warning : Theme.Muted;
-        if (hotspot is not null)
+        publicNetworkName = publicNet?.Name;
+        makePrivate.Content = publicNet is null ? "" : $"“{publicNet.Name}” là mạng nhà tôi…";
+        makePrivate.Visibility = publicNet is not null ? Visibility.Visible : Visibility.Collapsed;
+        var on = hotspotStatus.On || hotspotNet is not null;
+        hotspotToggle.Content = on ? "Tắt điểm phát sóng" : "Bật điểm phát sóng";
+        hotspotToggle.Visibility = hotspot is not null && (on ? hotspot.StartedByDriveLink : hotspotStatus.Available) ? Visibility.Visible : Visibility.Collapsed;
+        hotspotSettings.Visibility = hotspot is null || !hotspotStatus.Available || on ? Visibility.Visible : Visibility.Collapsed;
+        if (on)
         {
-            noticeText.Text = "Điểm phát sóng của máy đang bật: cho điện thoại nối vào Wi-Fi đó rồi quét mã QR. Điện thoại không mở được trang? Bấm Cho phép qua tường lửa." +
+            var clients = hotspotStatus.Clients;
+            if (lastClients == 0 && clients > 0) qrMode = QrMode.Auto; // Điện thoại vừa nối: chuyển sang mã mở trang.
+            lastClients = clients;
+            noticeText.Text = $"Điểm phát sóng{(hotspotStatus.Ssid.Length > 0 ? $" “{hotspotStatus.Ssid}”" : "")} đang bật · " +
+                              (clients > 0 ? $"{clients} thiết bị đã nối{(hotspotStatus.ClientNames.Count > 0 ? " (" + string.Join(", ", hotspotStatus.ClientNames) + ")" : "")}." : "chưa có thiết bị nào nối.") +
+                              (firewallNeeded == true ? " Tường lửa Windows đang chặn điện thoại: bấm Cho phép qua tường lửa." : "") +
                               (publicNet is not null ? $" (“{publicNet.Name}” là mạng công cộng nên không dùng.)" : "");
-            Style(Theme.InfoSoft, Theme.InfoBorder); firewallFix.Visibility = Visibility.Visible;
+            Style(Theme.InfoSoft, Theme.InfoBorder);
+            if (hotspotNet is not null) _ = CheckFirewallAsync(hotspotNet);
+            firewallFix.Visibility = firewallNeeded == false ? Visibility.Collapsed : Visibility.Visible;
         }
-        else if (publicNet is not null)
+        else
         {
-            noticeText.Text = $"Wi-Fi “{publicNet.Name}” là mạng công cộng, nên DriveLink không chia sẻ qua mạng này để người lạ cùng mạng không vào được. " +
-                              "Hãy bật Điểm phát sóng di động của máy tính, cho điện thoại kết nối vào đó rồi quét mã QR. Nếu đây là mạng nhà bạn, có thể đổi sang Mạng riêng trong Cài đặt Windows.";
-            Style(Theme.DangerSoft, Theme.Warning); firewallFix.Visibility = Visibility.Collapsed;
+            lastClients = -1; firewallFix.Visibility = Visibility.Collapsed;
+            if (publicNet is not null && !privateNet)
+            {
+                noticeText.Text = $"Wi-Fi “{publicNet.Name}” đang là mạng công cộng trong Windows, nên DriveLink không chia sẻ qua mạng này để người lạ cùng mạng không vào được. " +
+                                  "Nếu đây là Wi-Fi nhà bạn, bấm nút bên dưới để đặt thành Mạng riêng. " +
+                                  (hotspot is not null && hotspotStatus.Available ? "Bấm Bật điểm phát sóng: điện thoại quét mã thứ nhất để nối Wi-Fi của máy tính, rồi quét mã thứ hai để mở trang." : "Hãy bật Điểm phát sóng di động của máy tính trong Cài đặt Windows." + (hotspotStatus.Reason.Length > 0 ? " " + hotspotStatus.Reason : ""));
+                Style(Theme.DangerSoft, Theme.Warning);
+            }
+            else if (networks.Count == 0)
+            {
+                noticeText.Text = "Máy chưa nối mạng nào. Hãy nối Wi-Fi riêng (nhà, văn phòng)" + (hotspotStatus.Available ? " hoặc bật điểm phát sóng của máy." : ". " + hotspotStatus.Reason);
+                Style(Theme.DangerSoft, Theme.Warning);
+            }
+            else { notice.Visibility = Visibility.Collapsed; return; }
         }
-        else if (networks.Count == 0)
-        {
-            noticeText.Text = "Máy chưa nối mạng nào. Hãy nối Wi-Fi riêng (nhà, văn phòng) hoặc bật Điểm phát sóng di động của máy tính.";
-            Style(Theme.DangerSoft, Theme.Warning); firewallFix.Visibility = Visibility.Collapsed;
-        }
-        else { notice.Visibility = Visibility.Collapsed; return; }
         notice.Visibility = Visibility.Visible;
         void Style(Brush fill, Brush border) { notice.Background = fill; notice.BorderBrush = border; }
     }
 
+    /// <summary>
+    /// "Đây là mạng nhà tôi": hỏi lại cho chắc (không dùng cho mạng trường học, quán cà phê…), rồi đổi mạng sang Mạng riêng
+    /// và mở cổng chia sẻ cho mạng riêng — Windows hỏi quyền quản trị một lần.
+    /// </summary>
+    private async Task MakePrivateAsync()
+    {
+        if (publicNetworkName is not { } name || Environment.ProcessPath is not { } program) return;
+        var answer = MessageBox.Show(this,
+            $"Đặt Wi-Fi “{name}” thành Mạng riêng?\n\nChỉ làm việc này với mạng bạn tin cậy, như Wi-Fi ở nhà. KHÔNG dùng cho mạng trường học, quán cà phê, khách sạn, sân bay — ở đó hãy dùng điểm phát sóng của máy.\n\n" +
+            "Windows sẽ hỏi quyền quản trị. Sau đó máy tính sẽ hiện với các thiết bị trong mạng này, và điện thoại cùng Wi-Fi mở được trang chia sẻ.",
+            "Đặt thành Mạng riêng", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return;
+        makePrivate.IsEnabled = false; Say("Windows sẽ hỏi quyền quản trị để đổi loại mạng…");
+        try
+        {
+            var error = await LanFirewall.MakePrivateAsync(name, program, share.Port);
+            Say(error ?? $"Đã đặt “{name}” thành Mạng riêng. Điện thoại cùng Wi-Fi này giờ quét mã QR để mở trang chia sẻ.");
+        }
+        finally { makePrivate.IsEnabled = true; Render(); }
+    }
+
+    /// <summary>Kiểm tra (không cần quyền quản trị, chạy nền) xem tường lửa có chặn điện thoại trong điểm phát sóng không.</summary>
+    private async Task CheckFirewallAsync(LanEndpoint hotspotNet, bool force = false)
+    {
+        if (firewallChecking || !force && DateTimeOffset.UtcNow - firewallCheckedAt < TimeSpan.FromSeconds(20) || Environment.ProcessPath is not { } program) return;
+        firewallChecking = true;
+        try
+        {
+            var port = share.Port;
+            firewallNeeded = await Task.Run(() => LanFirewall.HotspotNeedsFix(program, port, hotspotNet));
+            firewallCheckedAt = DateTimeOffset.UtcNow;
+        }
+        finally { firewallChecking = false; }
+        firewallFix.Visibility = firewallNeeded == false ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>Bật điểm phát sóng (bật chia sẻ trước nếu đang tắt) hoặc tắt điểm phát sóng do DriveLink bật.</summary>
+    private async Task ToggleHotspotAsync()
+    {
+        if (hotspot is null) return;
+        hotspotToggle.IsEnabled = false;
+        try
+        {
+            if (hotspotStatus.On || share.CurrentNetworks(refresh: true).Any(n => n.Kind == LanNetworkKind.Hotspot))
+            {
+                await hotspot.StopIfOursAsync("người dùng tắt");
+                Say("Đã tắt điểm phát sóng.");
+            }
+            else
+            {
+                if (!share.IsRunning) { var startError = start(); if (startError is not null) { Say(startError); return; } }
+                Say("Đang bật điểm phát sóng…");
+                var error = await hotspot.StartAsync();
+                if (error is not null) { Say(error); return; }
+                qrMode = QrMode.Auto; lastClients = 0;
+                Say("Đã bật điểm phát sóng. Điện thoại quét mã ① để nối Wi-Fi, rồi mã ② để mở trang.");
+                for (var i = 0; i < 10 && !share.CurrentNetworks(refresh: true).Any(n => n.Kind == LanNetworkKind.Hotspot); i++) await Task.Delay(500);
+            }
+        }
+        finally { hotspotToggle.IsEnabled = true; Render(); }
+    }
+
     private async Task AllowFirewallAsync()
     {
-        var hotspot = share.CurrentNetworks(refresh: true).FirstOrDefault(n => n.Kind == LanNetworkKind.Hotspot);
-        if (hotspot is null || Environment.ProcessPath is not { } program) { Say("Chưa thấy điểm phát sóng của máy này đang bật."); return; }
+        var hotspotNet = share.CurrentNetworks(refresh: true).FirstOrDefault(n => n.Kind == LanNetworkKind.Hotspot);
+        if (hotspotNet is null || Environment.ProcessPath is not { } program) { Say("Chưa thấy điểm phát sóng của máy này đang bật."); return; }
         firewallFix.IsEnabled = false; Say("Windows sẽ hỏi quyền quản trị để đổi tường lửa…");
         try
         {
-            var error = await LanFirewall.AllowHotspotAsync(program, hotspot.Subnet, share.Port);
-            Say(error ?? $"Đã cho phép điện thoại trong điểm phát sóng ({hotspot.Subnet}) vào DriveLink. Các mạng công cộng khác vẫn bị chặn.");
+            var error = await LanFirewall.AllowHotspotAsync(program, hotspotNet.Subnet, share.Port);
+            Say(error ?? $"Đã cho phép điện thoại trong điểm phát sóng ({hotspotNet.Subnet}) vào DriveLink. Các mạng công cộng khác vẫn bị chặn.");
+            await CheckFirewallAsync(hotspotNet, force: true);
         }
         finally { firewallFix.IsEnabled = true; }
     }
 
+    /// <summary>
+    /// Mã QR: khi điểm phát sóng đang bật và chưa có điện thoại nào nối → mã ① nối Wi-Fi (tên + mật khẩu);
+    /// có điện thoại nối → tự chuyển sang mã ② mở trang chia sẻ. Hai nút cho phép chọn tay.
+    /// </summary>
     private void ShowLink()
     {
-        var url = (addresses.SelectedItem as LinkChoice)?.Url ?? "";
+        var choice = addresses.SelectedItem as LinkChoice;
+        var url = choice?.Url ?? "";
         link.Text = url;
         copy.IsEnabled = url.Length > 0;
+        var hotspotOn = hotspotStatus.On && hotspotStatus.Ssid.Length > 0 && share.IsRunning;
+        var wifi = hotspotOn && (qrMode == QrMode.Wifi || qrMode == QrMode.Auto && hotspotStatus.Clients == 0);
+        qrSteps.Visibility = hotspotOn ? Visibility.Visible : Visibility.Collapsed;
+        showWifiQr.FontWeight = wifi ? FontWeights.Bold : FontWeights.Normal;
+        showPageQr.FontWeight = hotspotOn && !wifi ? FontWeights.Bold : FontWeights.Normal;
+        if (wifi)
+        {
+            qr.Source = Qr(HotspotSession.WifiQr(hotspotStatus.Ssid, hotspotStatus.Passphrase));
+            qrStep.Text = "① Quét bằng camera điện thoại để nối Wi-Fi của máy tính";
+            qrStep.Visibility = Visibility.Visible;
+            wifiInfo.Text = $"Wi-Fi: {hotspotStatus.Ssid} · Mật khẩu: {hotspotStatus.Passphrase}";
+            wifiInfo.Visibility = Visibility.Visible;
+            qrPlaceholder.Visibility = Visibility.Collapsed;
+            return;
+        }
+        wifiInfo.Visibility = Visibility.Collapsed;
+        qrStep.Text = hotspotOn ? (hotspotStatus.Clients > 0 ? "② Điện thoại đã nối Wi-Fi: quét mã này để mở trang chia sẻ" : "② Quét mã này để mở trang chia sẻ") : "";
+        qrStep.Visibility = hotspotOn ? Visibility.Visible : Visibility.Collapsed;
         qr.Source = url.Length > 0 ? Qr(url) : null;
         qrPlaceholder.Text = !share.IsRunning ? "Bật chia sẻ để hiện mã QR"
             : "Chưa có mạng dùng được để chia sẻ. Bật điểm phát sóng của máy tính, hoặc nối Wi-Fi riêng.";
