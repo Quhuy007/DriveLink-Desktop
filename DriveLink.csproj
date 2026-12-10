@@ -25,7 +25,7 @@
   <ItemGroup>
     <PackageReference Include="Velopack" Version="1.2.161" />
     <!-- Mã QR cho đường dẫn "Chia sẻ với điện thoại" (MIT; dùng bộ mã PNG thuần, không cần System.Drawing). -->
-    <PackageReference Include="QRCoder" Version="1.8.1" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="supabase\**\*" CopyToOutputDirectory="PreserveNewest" />
