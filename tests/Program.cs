@@ -46,6 +46,47 @@ if (args.Length >= 1 && args[0] == "--bt-probe")
     Console.WriteLine("Đã tắt.");
     return;
 }
+if (args.Length == 2 && args[0] == "--repeat-network")
+{
+    // Lặp riêng các kiểm thử mạng để tìm lỗi chỉ xảy ra ngẫu nhiên (máy bận, GitHub Actions).
+    var failures = 0; var times = int.Parse(args[1]);
+    for (var i = 0; i < times; i++)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "DriveLink-repeat-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder); SecurityChecks.Isolate(folder);
+        void Expect(bool ok, string message) { if (!ok) throw new Exception(message); }
+        try { await PhoneShareChecks.Run(Expect, folder); await HistoryChecks.Run(Expect, folder); await BluetoothChecks.Run(Expect, folder); await LanChecks.Run(Expect, folder); }
+        catch (Exception ex) { failures++; Console.WriteLine($"#{i}: {ex.GetType().Name}: {ex.Message} | {ex.InnerException?.InnerException?.Message ?? ex.InnerException?.Message}\n" + string.Join("\n", ex.StackTrace!.Split('\n').Where(l => l.Contains("tests")))); }
+        try { Directory.Delete(folder, true); } catch (IOException) { }
+    }
+    Console.WriteLine($"{times} runs, {failures} failed"); Environment.Exit(failures);
+}
+if (args.Length >= 1 && args[0] == "--capture-probe")
+{
+    // Chụp thật nhưng chỉ in kích thước và số màu; không lưu ảnh màn hình.
+    var real = ScreenShot.Take(); var line = new byte[real.PixelWidth * 4]; var colors = new HashSet<int>();
+    for (var y = 0; y < real.PixelHeight; y += 20) { real.CopyPixels(new Int32Rect(0, y, real.PixelWidth, 1), line, line.Length, 0); for (var x = 0; x < line.Length; x += 40) colors.Add(BitConverter.ToInt32(line, x) & 0xFFFFFF); }
+    Console.WriteLine($"Man hinh {real.PixelWidth}x{real.PixelHeight}, so mau lay mau: {colors.Count}, lop phu {SystemParameters.VirtualScreenWidth}x{SystemParameters.VirtualScreenHeight}");
+    return;
+}
+if (args.Length >= 1 && args[0] == "--clip-probe")
+{
+    // Thử bộ theo dõi bảng dán thật: ghi lại ĐÚNG văn bản đang có (không đổi nội dung); bỏ qua nếu bảng dán có ảnh, tệp, định dạng hay nội dung riêng tư.
+    var probe = new Thread(() =>
+    {
+        var formats = Clipboard.GetDataObject()?.GetFormats(false) ?? [];
+        var (text, isPrivate) = ClipboardText.Read();
+        if (isPrivate || formats.Any(f => f is "HTML Format" or "Rich Text Format" or "FileDrop" or "Bitmap" or "PNG") || text is null && formats.Length > 0) { Console.WriteLine("Bỏ qua: bảng dán đang có nội dung không nên động vào."); return; }
+        var fired = 0; var loop = new DispatcherFrame();
+        using var watcher = new ClipboardWatcher(() => { fired++; loop.Continue = false; });
+        var stop = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) }; stop.Tick += (_, _) => loop.Continue = false; stop.Start();
+        var wrote = ClipboardText.Write(text ?? "DriveLink");
+        Dispatcher.PushFrame(loop);
+        Console.WriteLine($"Ghi: {wrote} · Windows báo thay đổi: {fired > 0} · nội dung giữ nguyên: {ClipboardText.Read().Text == (text ?? "DriveLink")}");
+        if (text is null) Clipboard.Clear();
+    });
+    probe.SetApartmentState(ApartmentState.STA); probe.Start(); probe.Join();
+    return;
+}
 if (args.Length >= 1 && args[0] == "--phone-preview")
 {
     // Xem thử trang cho điện thoại: chạy máy chủ trên máy này (127.0.0.1) với vài tệp mẫu, mở link in ra bằng trình duyệt.
@@ -53,6 +94,9 @@ if (args.Length >= 1 && args[0] == "--phone-preview")
     var demo = new DriveLink.Services.Lan.PhoneShare(args.Length > 1 ? int.Parse(args[1]) : 0) { ReceiveFolder = () => demoRoot, DeviceName = Environment.MachineName };
     foreach (var (name, size) in new[] { ("Báo cáo tháng 11.pdf", 2_400_000), ("Ảnh nhóm.jpg", 850_000), ("Hợp đồng — bản ký.docx", 120_000) }) { var p = Path.Combine(demoRoot, name); if (!File.Exists(p)) File.WriteAllBytes(p, new byte[size]); demo.Share(p); }
     demo.Start(System.Net.IPAddress.Loopback);
+    { var p = Path.Combine(demoRoot, "Ảnh chụp mẫu.png"); if (!File.Exists(p)) ScreenShot.SavePng(HistoryChecks.FakeScreen(1200, 700), new(0, 0, 1200, 700), p); demo.Share(p); }
+    demo.OfferClip("https://example.com/tai-lieu?id=42\nGhi chú từ máy tính");
+    demo.ClipReceived += (text, _) => Console.WriteLine("Bảng dán từ điện thoại: " + text);
     Console.WriteLine($"http://127.0.0.1:{demo.Port}/{demo.Token}/");
     await Task.Delay(TimeSpan.FromMinutes(10));
     return;
@@ -329,6 +373,7 @@ try
     BentoChecks.Run(Check);
     await LanChecks.Run(Check, root);
     await PhoneShareChecks.Run(Check, root);
+    await HistoryChecks.Run(Check, root);
     await BluetoothChecks.Run(Check, root);
     await ReauthChecks.Run(Check, root);
     await SecurityChecks.Run(Check, root);
@@ -369,13 +414,28 @@ try
                     LayoutChecks.Snapshot(queueView, "queue.png"); queueView.Close();
                 }
                 {
+                    var lanDir = Path.Combine(root, "lan-ui"); var lanUiTrust = new DriveLink.Services.Lan.LanTrustStore(lanDir);
+                    var lanView = new LanWindow(new DriveLink.Services.Lan.LanService(DriveLink.Services.Lan.LanIdentity.Load(lanDir, "MAY-A"), lanUiTrust), lanUiTrust, false, _ => null, _ => { }, true, _ => null, null, () => { }) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowInTaskbar = false };
+                    lanView.Show(); lanView.UpdateLayout(); LayoutChecks.Snapshot(lanView, "lan.png"); lanView.Close();
+                    var pastDir = Path.Combine(root, "history-ui"); Directory.CreateDirectory(pastDir);
+                    var shotPath = Path.Combine(pastDir, "Ảnh chụp 2026-12-25 21.30.05.png"); ScreenShot.SavePng(HistoryChecks.FakeScreen(640, 360), new(0, 0, 640, 360), shotPath);
+                    var past = new ExchangeHistory(pastDir);
+                    past.AddFiles([Path.Combine(pastDir, "Hợp đồng.docx")], "MAY-B", sent: false);
+                    past.AddText("https://example.com/tai-lieu?id=42\nGhi chú cuộc họp", "Điện thoại", sent: true);
+                    past.AddFiles([shotPath], "Điện thoại", sent: true);
+                    var pastView = new HistoryWindow(past, true, _ => { }, _ => "") { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowInTaskbar = false };
+                    pastView.Show(); await pastView.Dispatcher.InvokeAsync(() => pastView.UpdateLayout(), DispatcherPriority.ApplicationIdle);
+                    LayoutChecks.Snapshot(pastView, "history.png"); pastView.Close();
+                    var overlay = new ScreenCaptureWindow(HistoryChecks.FakeScreen(1200, 700)) { Left = -10000, Top = -10000, Width = 1200, Height = 700, Topmost = false };
+                    overlay.Show(); overlay.UpdateLayout(); overlay.Highlight(new Rect(300, 200, 500, 300)); overlay.UpdateLayout();
+                    LayoutChecks.Snapshot(overlay, "capture.png"); overlay.Close();
                     var phoneFolder = Path.Combine(root, "phone-ui"); Directory.CreateDirectory(phoneFolder);
                     var phoneNets = new List<DriveLink.Services.Lan.LanEndpoint> { new(System.Net.IPAddress.Parse("10.10.5.7"), 16, DriveLink.Services.Lan.LanNetworkKind.Public, "fu.edu.vn") };
                     var phoneShare = new DriveLink.Services.Lan.PhoneShare(0) { ReceiveFolder = () => phoneFolder, Networks = () => phoneNets };
                     foreach (var (name, size) in new[] { ("Báo cáo tháng 11.pdf", 2_400_000), ("Ảnh nhóm.jpg", 850_000) }) { var p = Path.Combine(phoneFolder, name); File.WriteAllBytes(p, new byte[size]); phoneShare.Share(p); }
                     phoneShare.Start(System.Net.IPAddress.Loopback);
                     var fakeHotspot = new FakeHotspot();
-                    var phoneView = new PhoneShareWindow(phoneShare, () => null, () => phoneFolder, new DriveLink.Services.Lan.BluetoothShare { ReceiveFolder = () => phoneFolder }, null, new DriveLink.Services.Lan.HotspotSession(fakeHotspot)) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowInTaskbar = false };
+                    var phoneView = new PhoneShareWindow(phoneShare, () => null, () => phoneFolder, new DriveLink.Services.Lan.BluetoothShare { ReceiveFolder = () => phoneFolder }, null, new DriveLink.Services.Lan.HotspotSession(fakeHotspot), () => { }, () => { }) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, ShowInTaskbar = false };
                     phoneView.Show(); phoneView.UpdateLayout();
                     static IEnumerable<object> Walk(object node) => new[] { node }.Concat(node is DependencyObject d ? LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(Walk) : []);
                     Check(Walk(phoneView).OfType<ListBox>().Any(l => l.Items.Count == 2) && Walk(phoneView).OfType<TabItem>().Count() == 2, "Phone sharing window lists the files shared with the phone and has a Bluetooth tab");

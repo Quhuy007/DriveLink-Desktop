@@ -72,6 +72,12 @@ public sealed class UserSettings
     public string FolderUploadMode { get; set; } = "zip";
     /// <summary>Truyền thẳng trong mạng LAN (mặc định tắt: chỉ mở cổng khi người dùng bật).</summary>
     public bool LanEnabled { get; set; }
+    /// <summary>Đồng bộ bảng dán (văn bản) với các máy đã ghép nối LAN. Mặc định tắt; cả hai máy phải cùng bật.</summary>
+    public bool ClipboardSync { get; set; }
+    /// <summary>Lưu nội dung bảng dán trong Lịch sử trao đổi.</summary>
+    public bool HistoryText { get; set; } = true;
+    /// <summary>Giữ các mục không có trong hộp Cài đặt (đặt ở cửa sổ khác) khi người dùng bấm Lưu.</summary>
+    public UserSettings KeepFrom(UserSettings previous) { LanEnabled = previous.LanEnabled; ClipboardSync = previous.ClipboardSync; HistoryText = previous.HistoryText; Layout = previous.Layout; return this; }
     /// <summary>Bố cục bento của màn hình chính (thứ tự, cỡ, ô ẩn, bên đặt danh sách tệp).</summary>
     public Ui.BentoLayout Layout { get; set; } = Ui.BentoLayout.Default();
     public string ResolveInboxFolder() => InboxFolder.Length > 0 ? InboxFolder : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DriveLink - Hộp thư đến");

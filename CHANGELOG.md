@@ -1,3 +1,17 @@
+# v1.5.4
+
+DriveLink 1.5.4 — Quang Huy · Chụp màn hình gửi điện thoại, lịch sử trao đổi và chia sẻ bảng dán
+
+- Chụp màn hình gửi điện thoại: nút trong "Chia sẻ với điện thoại" và trong menu khay hệ thống. Kéo chọn vùng (Enter: cả màn hình, Esc: hủy); cửa sổ DriveLink tự ẩn lúc chụp. Ảnh lưu vào Hộp thư đến\Ảnh chụp màn hình và hiện trên trang điện thoại sau vài giây.
+- Trang điện thoại hiện thẳng ảnh (PNG, JPG, GIF, WebP, BMP, tới 20 MB), tệp mới nhất lên đầu; nhấn giữ để lưu ảnh.
+- Lịch sử trao đổi: ảnh, tệp và bảng dán đã gửi/nhận với điện thoại và máy tính khác (Wi-Fi, LAN, Bluetooth). Lọc theo loại và thiết bị, sao chép lại, mở, gửi lại sang điện thoại, xóa. Mã hóa trên máy, tối đa 300 mục; có thể tắt lưu nội dung bảng dán.
+- Bảng dán với điện thoại (trong "Chia sẻ với điện thoại"): nút "Gửi bảng dán sang điện thoại" đưa văn bản/link lên trang để bấm Sao chép; trên trang, dán hoặc gõ rồi gửi vào bảng dán máy tính. Chỉ gửi khi bấm nút, tối đa 256 KB, tự xóa khỏi trang sau 5 phút hoặc khi tắt chia sẻ.
+- Đồng bộ bảng dán giữa các máy đã ghép nối LAN (trong "Thiết bị LAN", mặc định tắt, bật trên cả hai máy): copy văn bản ở máy này, dán ở máy kia, qua kênh LAN mã hóa. Cả hai máy cần 1.5.4.
+- Không gửi nội dung mà trình quản lý mật khẩu đánh dấu riêng tư; nhật ký không ghi nội dung.
+- Sửa lỗi: bấm Lưu trong Cài đặt làm mất bố cục các ô đã sắp xếp và tắt LAN ở lần mở sau.
+- Sửa lỗi: khi máy tính từ chối nội dung điện thoại gửi, trang có thể báo mất kết nối thay vì lý do.
+- Thêm 16 kiểm thử (tổng 432).
+
 # v1.5.3
 
 DriveLink 1.5.3 — Quang Huy · Điểm phát sóng một chạm và nút "mạng nhà tôi" cho chia sẻ với điện thoại

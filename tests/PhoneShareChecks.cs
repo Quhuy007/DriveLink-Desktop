@@ -165,6 +165,21 @@ static class PhoneShareChecks
                 check(Encoding.ASCII.GetString(answer, 0, n).StartsWith("HTTP/1.1 411") && !File.Exists(Path.Combine(phoneFolder, "x.bin")), "Uploads without a declared size are refused instead of guessed");
             }
 
+            // Bảng dán hai chiều.
+            string? fromPhone = null; share.ClipReceived += (text, _) => fromPhone = text;
+            var before = (await http.GetAsync(page + "api/clip")).StatusCode;
+            var offered = share.OfferClip("Mã đơn <b>42</b> & \"link\"");
+            using (var files = JsonDocument.Parse(await http.GetStringAsync(page + "api/files")))
+            using (var clip = JsonDocument.Parse(await http.GetStringAsync(page + "api/clip")))
+                check(before == HttpStatusCode.NotFound && offered && clip.RootElement.GetProperty("text").GetString() == "Mã đơn <b>42</b> & \"link\"" && files.RootElement.GetProperty("clip").GetString() == clip.RootElement.GetProperty("id").GetString(),
+                    "Clipboard text the computer sends appears on the phone page exactly");
+            var put = await http.PutAsync(page + "api/clip", new ByteArrayContent(Encoding.UTF8.GetBytes("Dán từ điện thoại 📱\ndòng 2")));
+            var got = fromPhone;
+            var big = await http.PutAsync(page + "api/clip", new ByteArrayContent(new byte[DriveLink.Services.ClipboardText.MaxBytes + 1]));
+            var broken = await http.PutAsync(page + "api/clip", new ByteArrayContent([0xFF, 0xFE, 0x41]));
+            var noKey = await http.PutAsync(baseUrl + "sai/api/clip", new ByteArrayContent([0x41]));
+            check(put.IsSuccessStatusCode && got == "Dán từ điện thoại 📱\ndòng 2" && fromPhone == got && (int)big.StatusCode == 413 && broken.StatusCode == HttpStatusCode.BadRequest && noKey.StatusCode == HttpStatusCode.NotFound,
+                "Clipboard text from the phone arrives exactly; oversized, broken or unauthorized text is refused");
             var log = DriveLink.Services.SecurityLog.ReadRecent(30);
             check(log.Any(l => l.Contains("phone-share-on")) && log.Any(l => l.Contains("phone-received")) && !log.Any(l => l.Contains(share.Token)) && !log.Any(l => l.Contains("Ảnh") || l.Contains("\\u1EA2nh")),
                 "The security log records sharing and received files without the secret or file names");
@@ -178,6 +193,23 @@ static class PhoneShareChecks
             check(share.Token != token && (await http.GetAsync($"http://127.0.0.1:{share.Port}/{token}/")).StatusCode == HttpStatusCode.NotFound, "An old link stops working after sharing is turned on again");
         }
         finally { await share.StopAsync(); }
+
+        var brief = new PhoneShare(0) { ClipLifetime = TimeSpan.FromMilliseconds(50) };
+        var whileOff = brief.OfferClip("x"); brief.Start(IPAddress.Loopback);
+        var whileOn = brief.OfferClip("x"); await Task.Delay(150); var expired = !brief.HasClip;
+        await brief.StopAsync();
+        check(!whileOff && whileOn && expired, "Clipboard text for the phone is only offered while sharing is on and expires by itself");
+
+        var gate = new DriveLink.Services.ClipboardGate();
+        gate.NoteReceived("từ máy kia");
+        check(!gate.ShouldSend("từ máy kia", false) && gate.ShouldSend("mới", false) && gate.ShouldSend("từ máy kia", false) && !gate.ShouldSend("mật khẩu", true) && !gate.ShouldSend("", false) && !gate.ShouldSend(null, false),
+            "Synced text is not echoed back, and private or empty clipboard content is never sent");
+        bool Marked(string format, byte[]? value) => DriveLink.Services.ClipboardText.IsPrivate(f => f == format, _ => value);
+        check(Marked("ExcludeClipboardContentFromMonitorProcessing", null) && Marked("CanUploadToCloudClipboard", [0, 0, 0, 0]) && !Marked("CanUploadToCloudClipboard", [1, 0, 0, 0]) && !Marked("UnicodeText", null),
+            "Content that password managers mark as private is recognized");
+        var layout = DriveLink.Ui.BentoLayout.Default(); layout.FilesOnRight = true;
+        var kept = new DriveLink.UserSettings { Theme = "light" }.KeepFrom(new() { LanEnabled = true, ClipboardSync = true, Layout = layout });
+        check(kept.LanEnabled && kept.ClipboardSync && kept.Layout.FilesOnRight && kept.Theme == "light", "Saving the Settings dialog keeps the tile layout, LAN and clipboard choices");
 
         var idle = new PhoneShare(0) { ReceiveFolder = () => inbox, IdleLimit = TimeSpan.FromMilliseconds(400) };
         var reason = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);

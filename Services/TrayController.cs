@@ -9,7 +9,7 @@ public sealed class TrayController : IDisposable
     private readonly Icon image;
     private Action? balloonClick;
 
-    public TrayController(Action show, Action settings, Action exit, Action? queue = null)
+    public TrayController(Action show, Action settings, Action exit, Action? queue = null, Action? capture = null, Action? history = null)
     {
         using var source = typeof(AppBrand).Assembly.GetManifestResourceStream("DriveLink.WinIcon")!;
         using var original = new Icon(source);
@@ -23,6 +23,8 @@ public sealed class TrayController : IDisposable
         };
         Add(menu, "Mở DriveLink", show, bold: true);
         if (queue is not null) Add(menu, "Hàng đợi & Hoạt động", queue);
+        if (capture is not null) Add(menu, "Chụp màn hình gửi điện thoại", capture);
+        if (history is not null) Add(menu, "Lịch sử trao đổi", history);
         Add(menu, "Cài đặt", settings);
         menu.Items.Add(new Forms.ToolStripSeparator());
         Add(menu, "Thoát hoàn toàn", exit);

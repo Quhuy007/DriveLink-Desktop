@@ -99,7 +99,21 @@ static class LanChecks
             }
             finally { await c.StopAsync(); }
 
+            // Bảng dán giữa hai máy đã ghép nối: chỉ khi máy nhận đã bật.
+            var clips = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            b.ClipReceived += (_, text) => clips.Enqueue(text);
+            var off = await a.SendClipAsync(toB, "MAY-B", "bí mật", CancellationToken.None);
+            b.AcceptClipboard = () => true;
+            var sample = "Xin chào 👋\r\nhttps://example.com/?a=1&b=2";
+            var longText = new string('ệ', DriveLink.Services.ClipboardText.MaxBytes / 3);
+            var clipOk = await a.SendClipAsync(toB, "MAY-B", sample, CancellationToken.None);
+            var longOk = await a.SendClipAsync(toB, "MAY-B", longText, CancellationToken.None);
+            var tooLong = await a.SendClipAsync(toB, "MAY-B", longText + "ệ", CancellationToken.None);
+            check(off?.Contains("chưa bật") == true && clipOk is null && longOk is null && tooLong is not null && clips.SequenceEqual([sample, longText]) && !a.ClipStatus.Contains("Xin"),
+                "Clipboard text goes to a paired computer only when that computer turned sync on, up to 256 KB");
+
             bTrust.Remove(a.Identity.Id);
+            check(await a.SendClipAsync(toB, "MAY-B", "sau khi bỏ ghép", CancellationToken.None) is not null && clips.Count == 2, "After unpairing, clipboard text is refused too");
             var rejected = false;
             try { await a.SendFileAsync(toB, file, null, CancellationToken.None); } catch (InvalidOperationException) { rejected = true; }
             check(rejected, "After unpairing, the receiver refuses files from that computer");

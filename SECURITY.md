@@ -118,6 +118,18 @@ Trước khi tải về, hoặc trước khi mở thư mục chứa một tệp 
 - Tệp nhận chỉ lấy phần tên (bỏ thư mục, ký tự lạ), ghi vào `Hộp thư đến\Bluetooth` qua tệp tạm, không ghi đè; từ chối khi không đủ dung lượng; xóa tệp dở nếu bị hủy hoặc mất kết nối. Không hỗ trợ lệnh nào khác ngoài gửi tệp (không duyệt thư mục, không lấy tệp từ máy).
 - Gửi tới điện thoại chỉ tới thiết bị đã ghép đôi; điện thoại tự hỏi người dùng có nhận không. Đường truyền dùng mã hóa Bluetooth của cặp thiết bị đã ghép đôi.
 
+## 10d. Chia sẻ bảng dán (mặc định tắt giữa các máy tính)
+
+- Với điện thoại: không có gì tự động. Máy tính chỉ đưa văn bản lên trang khi bấm nút; nội dung nằm trong bộ nhớ, hết hạn sau 5 phút hoặc khi tắt chia sẻ. Trang dùng HTTP (xem 10b), nên không gửi mật khẩu hay mã OTP qua đây.
+- Giữa các máy tính: chỉ máy đã ghép nối, qua kênh AES-GCM của LAN, và chỉ khi máy nhận cũng đã bật. Khi bật, **mọi văn bản bạn copy** được gửi sang máy kia, trừ nội dung có dấu hiệu riêng tư chuẩn của Windows (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0, `CanUploadToCloudClipboard` = 0). Mật khẩu copy từ nơi không gắn dấu hiệu này vẫn được gửi.
+- Tối đa 256 KB, chỉ văn bản. Nhật ký bảo mật không ghi nội dung.
+
+## 10e. Lịch sử trao đổi và chụp màn hình
+
+- Lịch sử nằm trong `exchange-history.dat`, mã hóa DPAPI: ai dùng được tài khoản Windows của bạn thì xem được. Tệp và ảnh chỉ lưu đường dẫn; **nội dung bảng dán được lưu nguyên văn**, tắt được trong cửa sổ Lịch sử (tắt sẽ xóa các đoạn đã lưu). Nội dung được đánh dấu riêng tư không bao giờ tới lịch sử vì không được gửi. Trang điện thoại không xem được lịch sử.
+- Chụp màn hình chỉ chạy khi bấm nút và chỉ lưu vùng đã chọn. Ảnh lên trang ngay, nên hãy kiểm tra vùng chọn không có thông tin nhạy cảm.
+- Trang chỉ hiện thẳng các loại ảnh điểm; SVG và mọi loại khác luôn là tải về để không chạy được mã trong trang.
+
 ## 11. Tự tải tệp mới
 
 - Tệp chạy được (.exe, .ps1, .lnk…) và tệp vượt giới hạn dung lượng **không** tự tải, chỉ báo. Tệp mã hóa đầu cuối chỉ tự tải khi máy đã có khóa của không gian.

@@ -56,6 +56,12 @@ public sealed class LanService : IAsyncDisposable
     public int ProtocolVersion { get; init; } = LanChannel.CurrentVersion;
     private const int ChunkSize = 1 << 20, PipelineDepth = 4;
     public event Action<string>? Error;
+    /// <summary>Máy này có nhận bảng dán từ máy đã ghép nối không (theo cài đặt; mặc định không).</summary>
+    public Func<bool> AcceptClipboard { get; set; } = () => false;
+    /// <summary>Nhận bảng dán: (tên máy gửi, văn bản).</summary>
+    public event Action<string, string>? ClipReceived;
+    /// <summary>Lần đồng bộ bảng dán gần nhất, để hiện trong cửa sổ LAN (không chứa nội dung).</summary>
+    public string ClipStatus { get; private set; } = "";
 
     public LanService(LanIdentity identity, LanTrustStore trust, int discoveryPort = DefaultDiscoveryPort, int transferPort = DefaultTransferPort)
     {
@@ -210,6 +216,20 @@ public sealed class LanService : IAsyncDisposable
                     if (!trust.IsTrusted(channel.PeerPublicKey)) { await channel.SendJsonAsync(new { type = "reject", reason = "Máy này chưa ghép nối với máy nhận." }, timeout.Token); SecurityLog.Write("lan-rejected", $"Từ chối tệp LAN từ máy chưa ghép nối {channel.PeerName} ({channel.PeerId})"); break; }
                     timeout.CancelAfter(Timeout.InfiniteTimeSpan);
                     await ReceiveAsync(channel, request, ct);
+                    break;
+                case "clip": // Bảng dán (từ 1.5.4): một khung văn bản UTF-8.
+                    if (!trust.IsTrusted(channel.PeerPublicKey) || !AcceptClipboard())
+                    {
+                        await channel.SendJsonAsync(new { type = "reject", reason = "Máy kia chưa bật đồng bộ bảng dán." }, timeout.Token);
+                        break;
+                    }
+                    await channel.SendJsonAsync(new { type = "accept" }, timeout.Token);
+                    var bytes = await channel.ReceiveAsync(timeout.Token);
+                    if (bytes.Length is 0 or > ClipboardText.MaxBytes) break;
+                    var text = Encoding.UTF8.GetString(bytes);
+                    ClipStatus = $"Nhận bảng dán từ {channel.PeerName} lúc {DateTime.Now:HH:mm:ss}";
+                    ClipReceived?.Invoke(channel.PeerName, text);
+                    await channel.SendJsonAsync(new { type = "ok" }, timeout.Token);
                     break;
             }
         }
@@ -390,6 +410,28 @@ public sealed class LanService : IAsyncDisposable
             await channel.DisposeAsync();
             if (!deliveredPaths.IsEmpty) SecurityLog.Write("lan-sent", $"Gửi {deliveredPaths.Count} tệp LAN ({Extensions(deliveredPaths)}) tới {peer}");
         }
+    }
+
+    /// <summary>Gửi văn bản vào bảng dán của một máy đã ghép nối. Trả về null nếu xong, hoặc lý do.</summary>
+    public async Task<string?> SendClipAsync(IPEndPoint endPoint, string deviceName, string text, CancellationToken ct)
+    {
+        if (!ClipboardText.Fits(text)) return "Văn bản quá dài.";
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(10));
+        string? error = null;
+        try
+        {
+            await using var channel = await OpenTrustedAsync(endPoint, limit.Token);
+            await channel.SendJsonAsync(new { type = "clip" }, limit.Token);
+            await ExpectAcceptAsync(channel, limit.Token);
+            await channel.SendAsync(Encoding.UTF8.GetBytes(text), limit.Token);
+            if ((await channel.ReceiveJsonAsync(limit.Token)).GetProperty("type").GetString() != "ok") error = "Máy kia không nhận được.";
+        }
+        catch (EndOfStreamException) { error = "Máy kia cần DriveLink 1.5.4 trở lên."; }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+        catch (Exception ex) when (ex is IOException or SocketException or CryptographicException or OperationCanceledException or JsonException or KeyNotFoundException) { error = "Không kết nối được."; }
+        ClipStatus = error is null ? $"Đã gửi bảng dán tới {deviceName} lúc {DateTime.Now:HH:mm:ss}" : $"Chưa gửi được bảng dán tới {deviceName}: {error}";
+        return error;
     }
 
     private async Task<LanChannel> OpenTrustedAsync(IPEndPoint endPoint, CancellationToken ct)

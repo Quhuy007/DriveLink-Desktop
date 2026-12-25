@@ -58,6 +58,33 @@ public sealed class PhoneShare : IAsyncDisposable
     public event Action? Changed;
 
     public IReadOnlyList<SharedFile> Shared { get { lock (shared) return shared.ToList(); } }
+    /// <summary>Bảng dán gửi cho điện thoại tự hết hạn sau khoảng này.</summary>
+    public TimeSpan ClipLifetime { get; init; } = TimeSpan.FromMinutes(5);
+    private sealed record Clip(string Id, string Text, DateTimeOffset Until);
+    private Clip? clip;
+    private Clip? CurrentClip => clip is { } c && c.Until > DateTimeOffset.UtcNow ? c : clip = null;
+    /// <summary>Đang có bảng dán chờ điện thoại lấy không.</summary>
+    public bool HasClip => CurrentClip is not null;
+    /// <summary>Điện thoại gửi văn bản vào bảng dán của máy tính: (văn bản, địa chỉ IP điện thoại).</summary>
+    public event Action<string, string>? ClipReceived;
+    /// <summary>Đưa một đoạn văn bản lên trang để điện thoại sao chép (chỉ khi đang bật chia sẻ).</summary>
+    public bool OfferClip(string text)
+    {
+        if (!IsRunning || !ClipboardText.Fits(text)) return false;
+        clip = new(Convert.ToHexString(RandomNumberGenerator.GetBytes(8)), text, DateTimeOffset.UtcNow + ClipLifetime);
+        SecurityLog.Write("phone-clip-out", "Đưa bảng dán lên trang cho điện thoại");
+        return true;
+    }
+    /// <summary>Điện thoại đã lấy đoạn bảng dán (báo một lần cho mỗi đoạn).</summary>
+    public event Action<string>? ClipSent;
+    private string clipTaken = "";
+    // Ảnh hiện trên trang rồi lại được tải về: chỉ báo "đã gửi" một lần cho mỗi điện thoại.
+    private readonly HashSet<string> sentOnce = [];
+
+    /// <summary>Loại ảnh trình duyệt hiện thẳng được. Không có SVG vì SVG chạy được mã.</summary>
+    public static string? ImageType(string name) => System.IO.Path.GetExtension(name).ToLowerInvariant() switch
+    { ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".webp" => "image/webp", ".bmp" => "image/bmp", _ => null };
+
     private readonly List<string> received = [];
     /// <summary>Các tệp nhận gần đây từ điện thoại (mới nhất trước, tối đa 50).</summary>
     public IReadOnlyList<string> Received { get { lock (received) return received.ToList(); } }
@@ -100,7 +127,7 @@ public sealed class PhoneShare : IAsyncDisposable
         if (running is null) return Task.CompletedTask;
         running.Cancel(); running = null;
         listener?.Stop(); listener = null;
-        Token = ""; token = [];
+        Token = ""; token = []; clip = null;
         SecurityLog.Write("phone-share-off", reason.Length > 0 ? "Tắt chia sẻ với điện thoại: " + reason : "Tắt chia sẻ với điện thoại");
         Stopped?.Invoke(reason);
         Changed?.Invoke();
@@ -168,11 +195,24 @@ public sealed class PhoneShare : IAsyncDisposable
             if (Interlocked.Increment(ref connections) > MaxConnections) { Interlocked.Decrement(ref connections); client.Dispose(); continue; }
             _ = Task.Run(async () =>
             {
-                try { await HandleAsync(client, ct); }
+                try { await HandleAsync(client, ct); await FinishAsync(client, ct); }
                 catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException or UnauthorizedAccessException) { }
                 finally { client.Dispose(); Interlocked.Decrement(ref connections); }
             }, CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// Đóng có trật tự: báo hết dữ liệu trả lời rồi đọc bỏ phần thân yêu cầu còn lại (có giới hạn). Đóng ngay khi còn dữ liệu chưa đọc
+    /// thì Windows hủy kết nối và điện thoại có thể mất câu trả lời (ví dụ "văn bản quá dài").
+    /// </summary>
+    private static async Task FinishAsync(TcpClient client, CancellationToken ct)
+    {
+        client.Client.Shutdown(SocketShutdown.Send);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(2));
+        var rest = new byte[64 * 1024];
+        while (await client.GetStream().ReadAsync(rest, limit.Token) > 0) { }
     }
 
     // ---------- HTTP tối giản: mỗi kết nối một yêu cầu ----------
@@ -210,11 +250,19 @@ public sealed class PhoneShare : IAsyncDisposable
                 await RespondAsync(stream, 200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(PhoneSharePage.Render(DeviceName)), ct, ("Content-Security-Policy", PhoneSharePage.Policy));
                 break;
             case ("GET", "api/files"):
-                var list = Shared.Where(f => File.Exists(f.Path)).Select(f => new { id = f.Id, name = f.Name, size = f.Size });
-                await RespondAsync(stream, 200, "application/json; charset=utf-8", JsonSerializer.SerializeToUtf8Bytes(new { device = DeviceName, files = list }), ct);
+                var list = Shared.Reverse().Where(f => File.Exists(f.Path)).Select(f => new { id = f.Id, name = f.Name, size = f.Size, image = ImageType(f.Name) is not null && f.Size <= 20L << 20 });
+                await RespondAsync(stream, 200, "application/json; charset=utf-8", JsonSerializer.SerializeToUtf8Bytes(new { device = DeviceName, files = list, clip = CurrentClip?.Id ?? "" }), ct);
                 break;
             case ("GET" or "HEAD", var f) when f.StartsWith("f/", StringComparison.Ordinal):
                 await SendFileAsync(stream, request, f[2..], ct);
+                break;
+            case ("GET", "api/clip"):
+                if (CurrentClip is { } offered) await RespondAsync(stream, 200, "application/json; charset=utf-8", JsonSerializer.SerializeToUtf8Bytes(new { id = offered.Id, text = offered.Text }), ct);
+                if (CurrentClip is { } taken && Interlocked.Exchange(ref clipTaken, taken.Id) != taken.Id) ClipSent?.Invoke(taken.Text);
+                else await RespondAsync(stream, 404, "text/plain; charset=utf-8", "Bảng dán đã hết hạn."u8.ToArray(), ct);
+                break;
+            case ("PUT", "api/clip"):
+                await ReceiveClipAsync(stream, request, ct);
                 break;
             case ("PUT" or "POST", "upload"):
                 await ReceiveFileAsync(stream, request, ct);
@@ -259,7 +307,7 @@ public sealed class PhoneShare : IAsyncDisposable
 
     private static string Head(int status, string type, long length, IEnumerable<(string Name, string Value)> extra)
     {
-        var reason = status switch { 200 => "OK", 206 => "Partial Content", 301 => "Moved Permanently", 400 => "Bad Request", 404 => "Not Found", 411 => "Length Required", 416 => "Range Not Satisfiable", 507 => "Insufficient Storage", _ => "Error" };
+        var reason = status switch { 200 => "OK", 206 => "Partial Content", 301 => "Moved Permanently", 400 => "Bad Request", 404 => "Not Found", 411 => "Length Required", 413 => "Content Too Large", 416 => "Range Not Satisfiable", 507 => "Insufficient Storage", _ => "Error" };
         var sb = new StringBuilder($"HTTP/1.1 {status} {reason}\r\nContent-Type: {type}\r\nContent-Length: {length}\r\nConnection: close\r\n");
         sb.Append("Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n");
         foreach (var (name, value) in extra) sb.Append(name).Append(": ").Append(value).Append("\r\n");
@@ -284,9 +332,11 @@ public sealed class PhoneShare : IAsyncDisposable
         }
         var length = size == 0 ? 0 : last - start + 1;
         var ascii = string.Concat(file.Name.Select(c => c is >= ' ' and < (char)127 and not '"' and not '\\' ? c : '_'));
-        var extra = new List<(string, string)> { ("Content-Disposition", $"attachment; filename=\"{ascii}\"; filename*=UTF-8''{Uri.EscapeDataString(file.Name)}"), ("Accept-Ranges", "bytes") };
+        // Chỉ ảnh thông thường được hiện trên trang (?view=1); mọi loại khác luôn là tải về.
+        var image = request.Query == "view=1" ? ImageType(file.Name) : null;
+        var extra = new List<(string, string)> { ("Content-Disposition", $"{(image is null ? "attachment" : "inline")}; filename=\"{ascii}\"; filename*=UTF-8''{Uri.EscapeDataString(file.Name)}"), ("Accept-Ranges", "bytes") };
         if (status == 206) extra.Add(("Content-Range", $"bytes {start}-{last}/{size}"));
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(Head(status, "application/octet-stream", length, extra)), ct);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(Head(status, image ?? "application/octet-stream", length, extra)), ct);
         if (request.Method == "HEAD") return;
         Interlocked.Increment(ref transfers);
         try
@@ -302,7 +352,43 @@ public sealed class PhoneShare : IAsyncDisposable
             }
         }
         finally { Interlocked.Decrement(ref transfers); }
-        if (start == 0 && length == size) FileSent?.Invoke(file, request.Remote);
+        if (start == 0 && length == size && FirstTime(file.Id + "|" + request.Remote)) FileSent?.Invoke(file, request.Remote);
+    }
+
+    private bool FirstTime(string key) { lock (sentOnce) return sentOnce.Add(key); }
+
+    private async Task ReceiveClipAsync(NetworkStream stream, Request request, CancellationToken ct)
+    {
+        if (!request.Headers.TryGetValue("Content-Length", out var header) || !int.TryParse(header, out var length) || length <= 0)
+        { await RespondAsync(stream, 411, "text/plain; charset=utf-8", "Thiếu nội dung."u8.ToArray(), ct); return; }
+        if (length > ClipboardText.MaxBytes)
+        {
+            // Đọc bỏ phần thân rồi mới trả lời: trả lời lúc điện thoại còn đang gửi thì câu trả lời hay bị mất. Quá lớn hoặc quá chậm thì thôi.
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(10));
+            var rest = new byte[64 * 1024];
+            for (var left = Math.Min(length, 16 << 20) - request.Body0.Length; left > 0;)
+            {
+                var read = await stream.ReadAsync(rest.AsMemory(0, Math.Min(rest.Length, left)), limit.Token);
+                if (read == 0) return;
+                left -= read;
+            }
+        }
+        if (length > ClipboardText.MaxBytes) { await RespondAsync(stream, 413, "text/plain; charset=utf-8", "Văn bản quá dài."u8.ToArray(), ct); return; }
+        var body = new byte[length];
+        var first = Math.Min(request.Body0.Length, length);
+        request.Body0.AsSpan(0, first).CopyTo(body);
+        using (var wait = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            wait.CancelAfter(TimeSpan.FromSeconds(30));
+            await stream.ReadExactlyAsync(body.AsMemory(first), wait.Token);
+        }
+        string text;
+        try { text = new UTF8Encoding(false, true).GetString(body); }
+        catch (DecoderFallbackException) { await RespondAsync(stream, 400, "text/plain; charset=utf-8", "Văn bản không hợp lệ."u8.ToArray(), ct); return; }
+        ClipReceived?.Invoke(text, request.Remote);
+        SecurityLog.Write("phone-clip-in", "Nhận bảng dán từ điện thoại " + request.Remote);
+        await RespondAsync(stream, 200, "application/json; charset=utf-8", "{\"ok\":true}"u8.ToArray(), ct);
     }
 
     private async Task ReceiveFileAsync(NetworkStream stream, Request request, CancellationToken ct)

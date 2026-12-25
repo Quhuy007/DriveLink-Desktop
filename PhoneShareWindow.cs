@@ -69,7 +69,7 @@ public sealed class PhoneShareWindow : Window
     private readonly TextBlock btStatus = new() { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted, Margin = new(0, 6, 0, 0), FontSize = 12 };
     private CancellationTokenSource? btSending;
 
-    public PhoneShareWindow(PhoneShare share, Func<string?> start, Func<string> inboxFolder, BluetoothShare? bluetooth = null, Action<string, long, string>? recordBluetoothSent = null, HotspotSession? hotspot = null)
+    public PhoneShareWindow(PhoneShare share, Func<string?> start, Func<string> inboxFolder, BluetoothShare? bluetooth = null, Action<string, long, string>? recordBluetoothSent = null, HotspotSession? hotspot = null, Action? capture = null, Action? openHistory = null)
     {
         this.share = share; this.start = start; this.inboxFolder = inboxFolder; this.bluetooth = bluetooth; this.recordBluetoothSent = recordBluetoothSent; this.hotspot = hotspot;
         Theme.Apply(this);
@@ -132,11 +132,39 @@ public sealed class PhoneShareWindow : Window
         right.Children.Add(Heading("Tệp chia sẻ cho điện thoại tải về"));
         right.Children.Add(new TextBlock { Text = "Kéo thả tệp vào đây hoặc bấm Thêm tệp. Điện thoại chỉ thấy đúng các tệp này.", Foreground = Theme.Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         right.Children.Add(sharedList);
-        right.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { add, remove } });
+        var fileButtons = new WrapPanel { Children = { add, remove } };
+        if (capture is not null)
+        {
+            remove.Margin = new(0, 0, 8, 0);
+            var shot = new Button { Content = "Chụp màn hình", ToolTip = "Chọn một vùng màn hình; ảnh hiện ngay trên trang của điện thoại", Padding = new(12, 5, 12, 5) };
+            shot.Click += (_, _) => capture();
+            fileButtons.Children.Add(shot);
+        }
+        right.Children.Add(fileButtons);
+        var sendClip = new Button { Content = "Gửi bảng dán sang điện thoại", Padding = new(12, 5, 12, 5), Margin = new(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        sendClip.Click += (_, _) =>
+        {
+            var (text, isPrivate) = ClipboardText.Read();
+            Say(!share.IsRunning ? "Hãy bật chia sẻ với điện thoại trước."
+                : isPrivate ? "Không gửi: nội dung này được đánh dấu riêng tư (thường là mật khẩu)."
+                : string.IsNullOrEmpty(text) ? "Bảng dán không có văn bản. Ảnh và tệp thì dùng Thêm tệp."
+                : share.OfferClip(text) ? "Đã đưa bảng dán lên trang trên điện thoại. Tự xóa sau 5 phút."
+                : "Văn bản quá dài (tối đa 256 KB). Hãy gửi dạng tệp.");
+        };
+        right.Children.Add(Heading("Bảng dán", 18));
+        right.Children.Add(new TextBlock { Text = "Copy văn bản hoặc link trên máy tính rồi bấm nút: vài giây sau trang trên điện thoại hiện nội dung để sao chép. Chiều ngược lại, gửi từ trang trên điện thoại rồi Ctrl+V. Không dùng cho mật khẩu.", Foreground = Theme.Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        right.Children.Add(sendClip);
         right.Children.Add(Heading("Đã nhận từ điện thoại", 18));
         right.Children.Add(new TextBlock { Text = "Lưu trong Hộp thư đến\\Điện thoại.", Foreground = Theme.Muted, FontSize = 12 });
         right.Children.Add(receivedList);
-        right.Children.Add(openInbox);
+        var inboxButtons = new WrapPanel { Children = { openInbox } };
+        if (openHistory is not null)
+        {
+            var past = new Button { Content = "Lịch sử trao đổi…", Padding = new(12, 5, 12, 5), Margin = new(8, 0, 0, 0) };
+            past.Click += (_, _) => openHistory();
+            inboxButtons.Children.Add(past);
+        }
+        right.Children.Add(inboxButtons);
 
         var body = new DockPanel();
         DockPanel.SetDock(left, Dock.Left); body.Children.Add(left); body.Children.Add(right);
@@ -265,7 +293,7 @@ public sealed class PhoneShareWindow : Window
                 var speed = watch.Elapsed.TotalSeconds > 1 ? " · " + DriveItem.FormatSize((long)(sent / watch.Elapsed.TotalSeconds)) + "/s" : "";
                 btStatus.Text = $"Đang gửi tới {phone.Name}: {DriveItem.FormatSize(sent)} / {DriveItem.FormatSize(total)}{speed}";
             }), btSending.Token);
-            foreach (var path in picker.FileNames) recordBluetoothSent?.Invoke(Path.GetFileName(path), new FileInfo(path).Length, phone.Name);
+            foreach (var path in picker.FileNames) recordBluetoothSent?.Invoke(path, new FileInfo(path).Length, phone.Name);
             btStatus.Text = $"Đã gửi {picker.FileNames.Length} tệp tới {phone.Name} qua Bluetooth.";
         }
         catch (OperationCanceledException ex) { btStatus.Text = ex.Message.Contains("từ chối") ? ex.Message : "Đã hủy gửi qua Bluetooth."; }
@@ -470,7 +498,7 @@ public sealed class PhoneShareWindow : Window
     }
 
     /// <summary>Hiện một thông báo và giữ nó khoảng 20 giây (không bị dòng trạng thái tự cập nhật đè mất).</summary>
-    private void Say(string text) { status.Text = text; messageUntil = DateTimeOffset.UtcNow.AddSeconds(20); }
+    public void Say(string text) { status.Text = text; messageUntil = DateTimeOffset.UtcNow.AddSeconds(20); }
 
     private void RenderStatus()
     {

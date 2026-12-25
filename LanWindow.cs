@@ -17,13 +17,15 @@ public sealed class LanWindow : Window
     private readonly ProgressBar progress = new() { Height = 6, Maximum = 100, Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed };
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly Action<IReadOnlyList<(string Name, long Bytes, TimeSpan Elapsed, bool Ok, string Note)>> recordActivity;
+    private readonly TextBlock clipLine = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Theme.Info, Margin = new(0, 2, 0, 0) };
+    private readonly Action<IReadOnlyList<string>, string>? filesSent;
     private bool working;
 
-    public LanWindow(LanService lan, LanTrustStore trust, bool enabled, Func<bool, string?> setEnabled, Action<IReadOnlyList<(string Name, long Bytes, TimeSpan Elapsed, bool Ok, string Note)>> recordActivity)
+    public LanWindow(LanService lan, LanTrustStore trust, bool enabled, Func<bool, string?> setEnabled, Action<IReadOnlyList<(string Name, long Bytes, TimeSpan Elapsed, bool Ok, string Note)>> recordActivity, bool clipboardOn = false, Func<bool, string?>? setClipboard = null, Action<IReadOnlyList<string>, string>? filesSent = null, Action? openHistory = null)
     {
-        this.lan = lan; this.trust = trust; this.recordActivity = recordActivity;
+        this.lan = lan; this.trust = trust; this.recordActivity = recordActivity; this.filesSent = filesSent;
         Theme.Apply(this);
-        Title = "Thiết bị trong mạng LAN — DriveLink"; Width = 620; Height = 600; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Title = "Thiết bị trong mạng LAN — DriveLink"; Width = 620; Height = 680; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var toggle = new CheckBox { Content = "Bật truyền thẳng trong mạng LAN (cho máy khác tìm thấy và gửi trực tiếp)", IsChecked = enabled, Margin = new(0, 10, 0, 6) };
         toggle.Click += (_, _) =>
         {
@@ -39,6 +41,12 @@ public sealed class LanWindow : Window
         unpair.Click += (_, _) => Unpair();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         buttons.Children.Add(pair); buttons.Children.Add(send); buttons.Children.Add(unpair);
+        if (openHistory is not null)
+        {
+            var past = new Button { Content = "Lịch sử trao đổi…", Padding = new(14, 5, 14, 5), Margin = new(8, 0, 0, 0) };
+            past.Click += (_, _) => openHistory();
+            buttons.Children.Add(past);
+        }
 
         var panel = new DockPanel { Margin = new(22) };
         var top = new StackPanel();
@@ -51,6 +59,22 @@ public sealed class LanWindow : Window
                    "Chỉ máy đã ghép nối mới gửi được; dữ liệu được mã hóa trên đường truyền và kiểm SHA-256 khi nhận. Tệp nhận được nằm trong Hộp thư đến\\LAN. Windows có thể hỏi cho phép DriveLink qua tường lửa: chọn Mạng riêng (Private).",
             TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted, FontSize = 12,
         });
+        if (setClipboard is not null)
+        {
+            var clipboard = new CheckBox { Content = "Đồng bộ bảng dán: copy ở máy này, dán ở máy kia", IsChecked = clipboardOn, Margin = new(0, 12, 0, 2) };
+            clipboard.Click += (_, _) =>
+            {
+                if (setClipboard(clipboard.IsChecked == true) is { } error) { clipboard.IsChecked = false; status.Text = error; }
+                Render();
+            };
+            top.Children.Add(clipboard);
+            top.Children.Add(new TextBlock
+            {
+                Text = "Chỉ văn bản và link, tối đa 256 KB, giữa các máy đã ghép nối; bật trên cả hai máy. Mọi thứ bạn copy sẽ sang máy kia, trừ nội dung mà trình quản lý mật khẩu đánh dấu riêng tư.",
+                TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted, FontSize = 12,
+            });
+            top.Children.Add(clipLine);
+        }
         DockPanel.SetDock(top, Dock.Top); panel.Children.Add(top);
         var bottom = new StackPanel();
         bottom.Children.Add(buttons); bottom.Children.Add(progress); bottom.Children.Add(status);
@@ -68,6 +92,7 @@ public sealed class LanWindow : Window
 
     private void Render()
     {
+        clipLine.Text = lan.ClipStatus;
         var selected = (list.SelectedItem as LanDevice)?.Id;
         var devices = lan.Devices.ToList();
         // Thiết bị đã ghép nối nhưng chưa thấy trong mạng vẫn hiện để bỏ ghép nối.
@@ -103,6 +128,7 @@ public sealed class LanWindow : Window
         // Cả lô đi qua một kết nối; nhật ký Hoạt động được ghi một lần khi xong (không ghi đĩa mỗi tệp).
         var files = picker.FileNames; var finished = false; var delivered = 0;
         var log = new System.Collections.Concurrent.ConcurrentQueue<(string Name, long Bytes, TimeSpan Elapsed, bool Ok, string Note)>();
+        var sent = new System.Collections.Concurrent.ConcurrentQueue<string>();
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var report = new Progress<LanSendProgress>(p =>
         {
@@ -115,7 +141,7 @@ public sealed class LanWindow : Window
             await lan.SendFilesAsync(device.EndPoint, files, report, (path, size, elapsed) =>
             {
                 log.Enqueue((Path.GetFileName(path), size, elapsed, true, "LAN → " + device.Name));
-                Interlocked.Increment(ref delivered);
+                sent.Enqueue(path); Interlocked.Increment(ref delivered);
             }, CancellationToken.None);
             finished = true;
             var bytes = log.Sum(e => e.Bytes);
@@ -129,7 +155,7 @@ public sealed class LanWindow : Window
             log.Enqueue((name, 0, watch.Elapsed, false, ex.Message));
             status.Text = (delivered > 0 ? $"Đã gửi {delivered}/{files.Length} tệp. " : "") + $"Chưa gửi được {name}: {ex.Message}";
         }
-        finally { recordActivity(log.ToList()); working = false; progress.Visibility = Visibility.Collapsed; }
+        finally { recordActivity(log.ToList()); if (!sent.IsEmpty) filesSent?.Invoke(sent.ToList(), device.Name); working = false; progress.Visibility = Visibility.Collapsed; }
     }
 
     private void Unpair()

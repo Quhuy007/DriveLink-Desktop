@@ -141,7 +141,9 @@ public partial class MainWindow : Window
             () => Dispatcher.Invoke(ShowFromTray),
             () => Dispatcher.Invoke(() => { ShowFromTray(); Settings_Click(this, new RoutedEventArgs()); }),
             () => Dispatcher.Invoke(() => { ShowFromTray(); exitRequested = true; Close(); }),
-            () => Dispatcher.Invoke(() => { ShowFromTray(); Queue_Click(this, new RoutedEventArgs()); }));
+            () => Dispatcher.Invoke(() => { ShowFromTray(); Queue_Click(this, new RoutedEventArgs()); }),
+            () => Dispatcher.BeginInvoke(() => _ = CaptureToPhoneAsync()),
+            () => Dispatcher.Invoke(() => { ShowFromTray(); OpenHistory(); }));
         StateChanged += (_, _) =>
         {
             if (WindowState != WindowState.Minimized) return;
@@ -274,7 +276,7 @@ public partial class MainWindow : Window
     {
         if (state.Settings.RunInBackground && !exitRequested && !busy) { e.Cancel = true; HideToTray(); return; }
         if ((busy || HasTransfers) && MessageBox.Show(this, "Một thao tác đang thực hiện. Đóng ứng dụng sẽ hủy thao tác đó. Tiếp tục đóng?", "Đóng DriveLink", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; exitRequested = false; return; }
-        poll.Stop(); speedTimer.Stop(); updateTimer.Stop(); lifetime.Cancel(); operation?.Cancel(); transfers.Shutdown(); _ = phone?.StopAsync(); _ = bluetooth?.StopAsync(); StopOwnHotspot("thoát DriveLink", wait: true);
+        poll.Stop(); speedTimer.Stop(); updateTimer.Stop(); lifetime.Cancel(); operation?.Cancel(); transfers.Shutdown(); clipboardWatcher?.Dispose(); clipboardWatcher = null; _ = phone?.StopAsync(); _ = bluetooth?.StopAsync(); StopOwnHotspot("thoát DriveLink", wait: true);
     }
     private void ReloadAccounts()
     {
@@ -561,9 +563,12 @@ public partial class MainWindow : Window
                 return MessageBox.Show(this, $"Máy “{name}” trong mạng LAN muốn ghép nối với máy này.\n\nMã trên máy này: {code}\n\nChỉ bấm Có nếu bạn vừa bấm Ghép nối trên máy kia VÀ mã hiện ở đó giống hệt.", "Ghép nối LAN", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
             }).Task,
         };
+        lan.AcceptClipboard = () => state.Settings.ClipboardSync;
+        lan.ClipReceived += (from, text) => Dispatcher.BeginInvoke(() => { clipboardGate.NoteReceived(text); ClipboardText.Write(text); Exchange.AddText(text, from, sent: false); });
         // Nhận cả lô: ghi nhật ký và báo MỘT lần cho cả lô, không mỗi tệp một thông báo.
         lan.BatchReceived += (from, paths) => Dispatcher.BeginInvoke(() =>
         {
+            Exchange.AddFiles(paths, from, sent: false);
             transfers.AddActivities(paths.Select(path => new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Download, Name = Path.GetFileName(path), Space = "LAN ← " + from, Result = TransferState.Done, Bytes = File.Exists(path) ? new FileInfo(path).Length : 0, LocalPath = path, Note = "Nhận thẳng trong mạng LAN" }).ToList());
             var title = "Nhận thẳng qua LAN từ " + from;
             var text = paths.Count == 1 ? Path.GetFileName(paths[0]) : $"{paths.Count} tệp · {Path.GetFileName(paths[^1])}…";
@@ -572,9 +577,86 @@ public partial class MainWindow : Window
         });
         return lan;
     }
+    // ---------- Lịch sử trao đổi và chụp màn hình ----------
+    private const string PhoneName = "Điện thoại";
+    private ExchangeHistory? exchangeStore;
+    private ExchangeHistory Exchange => exchangeStore ??= new ExchangeHistory(preview ? Path.Combine(Path.GetTempPath(), "DriveLink-preview") : store.Folder) { KeepText = () => state.Settings.HistoryText };
+    private HistoryWindow? historyWindow;
+    private void OpenHistory()
+    {
+        if (preview || demo) return;
+        if (historyWindow is { IsLoaded: true }) { historyWindow.Activate(); return; }
+        historyWindow = new HistoryWindow(Exchange, state.Settings.HistoryText, on =>
+        {
+            state.Settings.HistoryText = on;
+            try { store.Save(state); } catch (Exception ex) { StatusLabel.Text = "Chưa lưu được cài đặt: " + ex.Message; }
+        }, entry =>
+        {
+            if (phone is not { IsRunning: true } share) return "Hãy bật Chia sẻ với điện thoại trước.";
+            var ok = entry.Kind == ExchangeKind.Text ? share.OfferClip(entry.Text) : share.Share(entry.Path) is not null;
+            return ok ? "Đã đưa lên trang cho điện thoại." : "Không gửi lại được.";
+        }) { Owner = this };
+        historyWindow.Closed += (_, _) => historyWindow = null;
+        historyWindow.Show();
+    }
+    private bool capturing;
+    /// <summary>Chọn một vùng màn hình, lưu PNG vào Hộp thư đến\Ảnh chụp màn hình và đưa lên trang cho điện thoại. Cửa sổ DriveLink tạm ẩn lúc chụp.</summary>
+    private async Task CaptureToPhoneAsync()
+    {
+        if (capturing || preview || demo) return;
+        if (phone is not { IsRunning: true } share)
+        {
+            ShowFromTray(); Phone_Click(this, new RoutedEventArgs());
+            phoneWindow?.Say("Bật chia sẻ với điện thoại trước, rồi bấm Chụp màn hình.");
+            return;
+        }
+        capturing = true;
+        var hidden = new Window?[] { historyWindow, phoneWindow, this }.OfType<Window>().Where(w => w.IsVisible).ToList();
+        try
+        {
+            foreach (var window in hidden) window.Hide();
+            await Task.Delay(250); // Chờ Windows vẽ lại phần phía sau.
+            var picker = new ScreenCaptureWindow(ScreenShot.Take());
+            var image = picker.Image;
+            picker.ShowDialog();
+            if (picker.Selection is not { } area) return;
+            var folder = Path.Combine(state.Settings.ResolveInboxFolder(), "Ảnh chụp màn hình"); Directory.CreateDirectory(folder);
+            var path = InboxWatcher.UniquePath(folder, $"Ảnh chụp {DateTime.Now:yyyy-MM-dd HH.mm.ss}.png");
+            await Task.Run(() => ScreenShot.SavePng(image, area, path));
+            share.Share(path);
+            tray.Notify("Đã chụp màn hình", "Ảnh đang ở trên trang của điện thoại.", () => Dispatcher.Invoke(ShowFromTray));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException)
+        { tray.Notify("Chưa chụp được màn hình", ex.Message); }
+        finally
+        {
+            capturing = false;
+            foreach (var window in Enumerable.Reverse(hidden)) window.Show();
+        }
+    }
+
+    private readonly ClipboardGate clipboardGate = new();
+    private ClipboardWatcher? clipboardWatcher;
+    /// <summary>Theo dõi bảng dán chỉ khi LAN đang chạy và người dùng đã bật đồng bộ.</summary>
+    private void ApplyClipboardSync()
+    {
+        var on = state.Settings.ClipboardSync && lan is { IsRunning: true };
+        if (on) clipboardWatcher ??= new ClipboardWatcher(SendClipboardToComputers);
+        else { clipboardWatcher?.Dispose(); clipboardWatcher = null; }
+    }
+    private void SendClipboardToComputers()
+    {
+        if (lan is not { IsRunning: true } service) return;
+        var targets = service.Devices.Where(d => d.Trusted).ToList();
+        if (targets.Count == 0) return;
+        var (text, isPrivate) = ClipboardText.Read();
+        if (!clipboardGate.ShouldSend(text, isPrivate)) return;
+        foreach (var device in targets)
+            _ = Task.Run(async () => { if (await service.SendClipAsync(device.EndPoint, device.Name, text!, lifetime.Token) is null) Exchange.AddText(text!, device.Name, sent: true); });
+    }
     private string? StartLan()
     {
-        try { EnsureLan().Start(); return null; }
+        try { EnsureLan().Start(); ApplyClipboardSync(); return null; }
         catch (System.Net.Sockets.SocketException ex) { _ = lan?.StopAsync(); return "Không mở được cổng LAN (có thể app khác đang dùng cổng 47210/47211): " + ex.Message; }
     }
     private Services.Lan.PhoneShare EnsurePhone()
@@ -586,11 +668,23 @@ public partial class MainWindow : Window
             transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Download, Name = Path.GetFileName(path), Space = "Điện thoại → máy này", Result = TransferState.Done, Bytes = File.Exists(path) ? new FileInfo(path).Length : 0, LocalPath = path, Note = "Nhận từ điện thoại " + from });
             // Điện thoại thường gửi nhiều tệp liền nhau: gom lại, báo một lần.
             phoneIncoming.Add(path);
+            Exchange.AddFiles([path], PhoneName, sent: false);
             phoneNotify ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             phoneNotify.Stop();
             phoneNotify.Tick -= FlushPhoneIncoming; phoneNotify.Tick += FlushPhoneIncoming;
             phoneNotify.Start();
         });
+        phone.ClipSent += text => Exchange.AddText(text, PhoneName, sent: true);
+        phone.ClipReceived += (text, _) => Dispatcher.BeginInvoke(() =>
+        {
+            Exchange.AddText(text, PhoneName, sent: false);
+            var ok = ClipboardText.Write(text.ReplaceLineEndings());
+            var title = ok ? "Đã nhận bảng dán từ điện thoại" : "Chưa đặt được bảng dán";
+            var detail = ok ? $"{text.Length} ký tự · bấm Ctrl+V để dán" : "Một ứng dụng khác đang giữ bảng dán. Hãy gửi lại.";
+            if (IsVisible && IsActive) ShowIsland(ok ? IslandKind.Done : IslandKind.Warn, title, detail, 440, 4);
+            else tray.Notify(title, detail, () => Dispatcher.Invoke(ShowFromTray));
+        });
+        phone.FileSent += (file, _) => Exchange.AddFiles([file.Path], PhoneName, sent: true);
         phone.FileSent += (file, from) => Dispatcher.BeginInvoke(() => transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = file.Name, Space = "Máy này → điện thoại", Result = TransferState.Done, Bytes = file.Size, LocalPath = file.Path, Note = "Điện thoại " + from + " đã tải về" }));
         phone.Stopped += reason => Dispatcher.BeginInvoke(() =>
         {
@@ -607,6 +701,7 @@ public partial class MainWindow : Window
         bluetooth.FileReceived += (path, from) => Dispatcher.BeginInvoke(() =>
         {
             transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Download, Name = Path.GetFileName(path), Space = "Bluetooth ← " + from, Result = TransferState.Done, Bytes = File.Exists(path) ? new FileInfo(path).Length : 0, LocalPath = path, Note = "Nhận qua Bluetooth" });
+            Exchange.AddFiles([path], from, sent: false);
             phoneIncoming.Add(path);
             phoneNotify ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             phoneNotify.Stop();
@@ -638,8 +733,8 @@ public partial class MainWindow : Window
     {
         if (preview || demo) return;
         if (phoneWindow is { IsLoaded: true }) { phoneWindow.Activate(); return; }
-        phoneWindow = new PhoneShareWindow(EnsurePhone(), StartPhone, () => state.Settings.ResolveInboxFolder(), EnsureBluetooth(), (name, bytes, to) =>
-            Dispatcher.BeginInvoke(() => transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = name, Space = "Bluetooth → " + to, Result = TransferState.Done, Bytes = bytes, Note = "Gửi qua Bluetooth" })), hotspot) { Owner = this };
+        phoneWindow = new PhoneShareWindow(EnsurePhone(), StartPhone, () => state.Settings.ResolveInboxFolder(), EnsureBluetooth(), (path, bytes, to) =>
+            Dispatcher.BeginInvoke(() => { Exchange.AddFiles([path], to, sent: true); transfers.AddActivity(new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = Path.GetFileName(path), Space = "Bluetooth → " + to, Result = TransferState.Done, Bytes = bytes, Note = "Gửi qua Bluetooth" }); }), hotspot, () => _ = CaptureToPhoneAsync(), OpenHistory) { Owner = this };
         phoneWindow.Closed += (_, _) => phoneWindow = null;
         phoneWindow.Show();
     }
@@ -652,11 +747,17 @@ public partial class MainWindow : Window
         lanWindow = new LanWindow(service, lanTrust!, service.IsRunning, on =>
         {
             string? error = null;
-            if (on) error = StartLan(); else _ = service.StopAsync();
+            if (on) error = StartLan(); else { _ = service.StopAsync(); ApplyClipboardSync(); }
             state.Settings.LanEnabled = on && error is null;
             try { store.Save(state); } catch (Exception ex) { error ??= ex.Message; }
             return error;
-        }, entries => transfers.AddActivities(entries.Select(e => new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = e.Name, Space = "LAN", Result = e.Ok ? TransferState.Done : TransferState.Failed, Bytes = e.Bytes, Seconds = e.Elapsed.TotalSeconds, Note = e.Note }).ToList())) { Owner = this };
+        }, entries => transfers.AddActivities(entries.Select(e => new ActivityEntry { Time = DateTimeOffset.Now, Direction = TransferDirection.Upload, Name = e.Name, Space = "LAN", Result = e.Ok ? TransferState.Done : TransferState.Failed, Bytes = e.Bytes, Seconds = e.Elapsed.TotalSeconds, Note = e.Note }).ToList()), state.Settings.ClipboardSync, on =>
+        {
+            state.Settings.ClipboardSync = on;
+            ApplyClipboardSync();
+            SecurityLog.Write(on ? "clipboard-sync-on" : "clipboard-sync-off", on ? "Bật đồng bộ bảng dán qua LAN" : "Tắt đồng bộ bảng dán qua LAN");
+            try { store.Save(state); return null; } catch (Exception ex) { return "Chưa lưu được cài đặt: " + ex.Message; }
+        }, (paths, to) => Exchange.AddFiles(paths, to, sent: true), OpenHistory) { Owner = this };
         lanWindow.Closed += (_, _) => lanWindow = null;
         lanWindow.Show();
     }
