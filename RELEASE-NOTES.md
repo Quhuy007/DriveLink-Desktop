@@ -1,19 +1,14 @@
-DriveLink 1.5.4 — Quang Huy
+DriveLink 1.5.5 — Quang Huy
 
-Chụp màn hình gửi sang điện thoại:
-- Bấm "Chụp màn hình" trong Chia sẻ với điện thoại hoặc trong menu khay hệ thống, kéo chọn vùng (Enter: cả màn hình, Esc: hủy). Ảnh hiện trên trang của điện thoại sau vài giây, nhấn giữ để lưu. Bản gốc nằm trong Hộp thư đến\Ảnh chụp màn hình.
-- Trang điện thoại giờ hiện thẳng các ảnh được chia sẻ.
+Khóa ứng dụng và làm mờ giao diện:
+- Khi DriveLink bị ẩn, thu nhỏ, đang thoát hoặc chưa mở khóa, toàn bộ giao diện được làm mờ. Khi đang khóa, thông báo Windows không hiện tên tệp hay người gửi.
+- Máy có Windows Hello và đã liên kết Google: DriveLink hỏi Hello khi mở app và khi mở lại cửa sổ đã ẩn. Tính năng này bật sẵn; tắt trong Cài đặt → Khóa ứng dụng.
+- Máy không có Windows Hello: đặt mã PIN riêng 4 đến 12 chữ số trong Cài đặt → Khóa ứng dụng. Quên PIN thì đăng nhập lại tài khoản Google đã liên kết.
+- Chọn thời gian khóa: ngay khi ẩn hoặc sau 1 đến 60 phút, và tự khóa khi không thao tác (mặc định tắt).
+- Gửi và nhận vẫn chạy khi khóa. Nếu dùng mã PIN, sau khi mở lại app cần nhập PIN một lần thì gửi/nhận qua Google mới chạy.
 
-Lịch sử trao đổi:
-- Xem lại ảnh, tệp và bảng dán đã gửi, nhận với điện thoại và máy tính khác; sao chép, mở, gửi lại hoặc xóa. Lưu mã hóa trên máy này, tối đa 300 mục. Có thể tắt lưu nội dung bảng dán.
+Thư mục tự gửi:
+- Cài đặt → Tự gửi (mặc định tắt): chọn một thư mục trên máy và một không gian, tệp mới trong thư mục tự được gửi lên khi DriveLink đang chạy, kể cả chạy nền.
+- Tệp có sẵn lúc bật lần đầu và thư mục con không được gửi. Không xóa tệp trên máy hay bản cũ trên Drive.
 
-Chia sẻ bảng dán (văn bản và link):
-- Với điện thoại: mở Chia sẻ với điện thoại, bấm "Gửi bảng dán sang điện thoại" rồi bấm Sao chép trên trang. Chiều ngược lại, dán vào ô trên trang, bấm gửi, rồi Ctrl+V trên máy tính.
-- Giữa các máy tính đã ghép nối LAN: mở Thiết bị LAN và bật "Đồng bộ bảng dán" trên cả hai máy (mặc định tắt). Copy ở máy này, dán ở máy kia. Cả hai máy cần bản 1.5.4.
-- Nội dung mà trình quản lý mật khẩu đánh dấu riêng tư không được gửi. Không dùng trang điện thoại để gửi mật khẩu hay mã OTP.
-
-Sửa lỗi:
-- Bấm Lưu trong Cài đặt không còn làm mất bố cục các ô đã sắp xếp và trạng thái bật LAN.
-- Khi máy tính từ chối nội dung điện thoại gửi lên, trang hiện đúng lý do thay vì báo mất kết nối.
-
-Cập nhật từ 1.5.3: mở Kiểm tra cập nhật trong app. Không cần chạy thêm SQL Cloud cho bản này.
+Cập nhật từ 1.5.4: mở Kiểm tra cập nhật trong app. Không cần chạy thêm SQL Cloud cho bản này.
